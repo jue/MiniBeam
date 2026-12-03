@@ -1,0 +1,241 @@
+---
+// Shared theme toggle with nipao.com-style circular View Transitions reveal & tooltip.
+// Works seamlessly in both index.astro and Starlight headers (desktop & mobile).
+---
+
+<minibeam-theme-toggle>
+  <button
+    type="button"
+    class="mb-theme-toggle"
+    aria-label="切换主题"
+    aria-pressed="false"
+  >
+    <span class="mb-icon-moon" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z" />
+      </svg>
+    </span>
+    <span class="mb-icon-sun" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+      </svg>
+    </span>
+    <span class="mb-theme-tooltip" aria-hidden="true">切换主题</span>
+  </button>
+</minibeam-theme-toggle>
+
+<script>
+  const STORAGE_KEY = 'starlight-theme';
+  const root = document.documentElement;
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let transitionSeq = 0;
+
+  function readSavedTheme(): 'light' | 'dark' | null {
+    try {
+      const value = localStorage.getItem(STORAGE_KEY);
+      if (value === 'light' || value === 'dark') return value;
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  }
+
+  function applyTheme(dark: boolean) {
+    root.dataset.theme = dark ? 'dark' : 'light';
+    root.classList.toggle('dark', dark);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', dark ? '#0b0f17' : '#ffffff');
+    document.querySelectorAll<HTMLButtonElement>('.mb-theme-toggle').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(dark));
+    });
+  }
+
+  async function toggleWithRipple(button: HTMLButtonElement) {
+    const nextDark = root.dataset.theme !== 'dark';
+    try {
+      localStorage.setItem(STORAGE_KEY, nextDark ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+
+    const startVT = (document as Document & {
+      startViewTransition?: (cb: () => void | Promise<void>) => {
+        ready: Promise<void>;
+        finished: Promise<void>;
+      };
+    }).startViewTransition;
+
+    if (!startVT || reducedMotionQuery.matches) {
+      applyTheme(nextDark);
+      return;
+    }
+
+    const rect = button.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const vw = Math.max(window.innerWidth, root.clientWidth);
+    const vh = Math.max(window.innerHeight, root.clientHeight);
+    const maxRadius = Math.ceil(Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y))) + 2;
+    const duration = Math.round(Math.min(500, Math.max(320, maxRadius * 0.25)));
+    const seq = ++transitionSeq;
+
+    root.classList.add('theme-transition');
+    const transition = startVT.call(document, async () => {
+      applyTheme(nextDark);
+      await Promise.resolve();
+    });
+
+    try {
+      await transition.ready;
+      const animation = root.animate(
+        {
+          clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${maxRadius}px at ${x}px ${y}px)`],
+        },
+        {
+          duration,
+          easing: 'cubic-bezier(0.35, 0, 0.25, 1)',
+          fill: 'forwards',
+          pseudoElement: '::view-transition-new(root)',
+        }
+      );
+      await Promise.all([animation.finished, transition.finished]);
+    } catch {
+      // Fallback already applied
+    } finally {
+      if (seq === transitionSeq) {
+        root.classList.remove('theme-transition');
+      }
+    }
+  }
+
+  class MiniBeamThemeToggle extends HTMLElement {
+    connectedCallback() {
+      const btn = this.querySelector<HTMLButtonElement>('.mb-theme-toggle');
+      if (!btn || btn.dataset.bound === 'true') return;
+      btn.dataset.bound = 'true';
+      btn.setAttribute('aria-pressed', String(root.dataset.theme === 'dark'));
+      btn.addEventListener('click', () => {
+        void toggleWithRipple(btn);
+      });
+    }
+  }
+
+  if (!customElements.get('minibeam-theme-toggle')) {
+    customElements.define('minibeam-theme-toggle', MiniBeamThemeToggle);
+  }
+
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    const saved = readSavedTheme();
+    applyTheme(saved === 'dark');
+  });
+</script>
+
+<style is:global>
+  minibeam-theme-toggle {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mb-theme-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-muted, var(--sl-color-gray-2, #475569));
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .mb-theme-toggle:hover {
+    background: var(--bg-soft, var(--sl-color-gray-6, rgba(15, 23, 42, 0.06)));
+    color: var(--accent, var(--sl-color-accent, #0284c7));
+  }
+
+  .mb-theme-toggle:focus-visible {
+    outline: 2px solid var(--accent, var(--sl-color-accent, #0284c7));
+    outline-offset: 2px;
+  }
+
+  .mb-icon-moon,
+  .mb-icon-sun {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :root[data-theme='light'] .mb-icon-sun,
+  :root:not([data-theme='dark']) .mb-icon-sun {
+    display: none;
+  }
+
+  :root[data-theme='dark'] .mb-icon-moon {
+    display: none;
+  }
+
+  .mb-theme-tooltip {
+    pointer-events: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 60;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+    background: #0f172a;
+    color: #f8fafc;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 0.15s ease 0.1s, transform 0.15s ease 0.1s;
+  }
+
+  :root[data-theme='dark'] .mb-theme-tooltip {
+    background: #f1f5f9;
+    color: #0b0f17;
+  }
+
+  .mb-theme-toggle:hover .mb-theme-tooltip,
+  .mb-theme-toggle:focus-visible .mb-theme-tooltip {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mb-theme-tooltip {
+      transition: none;
+    }
+  }
+
+  /* View Transitions circular theme reveal */
+  :root.theme-transition *,
+  :root.theme-transition *::before,
+  :root.theme-transition *::after {
+    transition: none !important;
+  }
+
+  :root.theme-transition::view-transition-group(root),
+  :root.theme-transition::view-transition-old(root),
+  :root.theme-transition::view-transition-new(root) {
+    mix-blend-mode: normal;
+    animation: none;
+  }
+
+  :root.theme-transition::view-transition-old(root) {
+    z-index: 1;
+  }
+
+  :root.theme-transition::view-transition-new(root) {
+    z-index: 9999;
+  }
+</style>

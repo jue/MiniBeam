@@ -4,3 +4,6 @@
 dist/
 *.xcodeproj
 xcuserdata/
+docs/node_modules/
+docs/dist/
+docs/.astro/

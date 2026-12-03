@@ -1,0 +1,27 @@
+---
+// Custom Starlight ThemeProvider: defaults to light theme when no preference is stored,
+// while respecting saved dark/light selection and keeping meta[name="theme-color"] synced.
+---
+
+<script is:inline>
+  window.StarlightThemeProvider = (() => {
+    let saved = null;
+    try {
+      const value = localStorage.getItem('starlight-theme');
+      if (value === 'light' || value === 'dark') saved = value;
+    } catch {
+      // ignore storage errors
+    }
+    const dark = saved === 'dark';
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.classList.toggle('dark', dark);
+    return {
+      updatePickers() {
+        const isDark = document.documentElement.dataset.theme === 'dark';
+        document.querySelectorAll('.mb-theme-toggle').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(isDark));
+        });
+      },
+    };
+  })();
+</script>
