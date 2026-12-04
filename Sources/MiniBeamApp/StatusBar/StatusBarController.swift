@@ -11,6 +11,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var animationTimer: Timer?
     private var animationFrame: Int = 0
     private var lastObservedStatus: GlobalMenuBarStatus?
+    private var lastObservedHasUpdate: Bool?
 
     init(store: AppStore) {
         self.store = store
@@ -36,7 +37,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func configurePopover() {
-        popover.contentSize = NSSize(width: MiniBeamTheme.popoverWidth, height: 480)
+        popover.contentSize = NSSize(width: MiniBeamTheme.popoverWidth, height: 380)
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
@@ -52,48 +53,59 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         button.target = self
         button.action = #selector(handleStatusItemClick(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        updateStatusIcon(status: store.globalStatus)
+        updateStatusIcon(status: store.globalStatus, hasUpdate: store.hasVisibleUpdateBadge)
     }
 
     private func observeStoreChanges() {
-        let status = withObservationTracking {
+        let (status, hasUpdate) = withObservationTracking {
             let currentStatus = store.globalStatus
+            let updateBadge = store.hasVisibleUpdateBadge
             let modalActive = store.isPresentingModalPanel
             popover.behavior = modalActive ? .applicationDefined : .transient
-            return currentStatus
+            return (currentStatus, updateBadge)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.observeStoreChanges()
             }
         }
 
-        if status != lastObservedStatus {
+        if status != lastObservedStatus || hasUpdate != lastObservedHasUpdate {
             lastObservedStatus = status
-            updateStatusIcon(status: status)
+            lastObservedHasUpdate = hasUpdate
+            updateStatusIcon(status: status, hasUpdate: hasUpdate)
         }
     }
 
-    private func updateStatusIcon(status: GlobalMenuBarStatus) {
+    private func updateStatusIcon(status: GlobalMenuBarStatus, hasUpdate: Bool) {
         animationTimer?.invalidate()
         animationTimer = nil
 
-        statusItem.button?.toolTip = "MiniBeam · \(status.displayTitle)"
+        if hasUpdate, let release = store.availableUpdateRelease {
+            statusItem.button?.toolTip = "MiniBeam · \(status.displayTitle)（可升级至 \(release.displayVersion)）"
+        } else {
+            statusItem.button?.toolTip = "MiniBeam · \(status.displayTitle)"
+        }
 
         if status == .syncing {
             animationFrame = 0
-            statusItem.button?.image = StatusIconRenderer.image(for: .syncing, animationFrame: animationFrame)
+            statusItem.button?.image = StatusIconRenderer.image(
+                for: .syncing,
+                animationFrame: animationFrame,
+                hasUpdate: hasUpdate
+            )
             animationTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.animationFrame = (self.animationFrame + 1) % 8
                     self.statusItem.button?.image = StatusIconRenderer.image(
                         for: .syncing,
-                        animationFrame: self.animationFrame
+                        animationFrame: self.animationFrame,
+                        hasUpdate: self.store.hasVisibleUpdateBadge
                     )
                 }
             }
         } else {
-            statusItem.button?.image = StatusIconRenderer.image(for: status)
+            statusItem.button?.image = StatusIconRenderer.image(for: status, hasUpdate: hasUpdate)
         }
     }
 
@@ -127,9 +139,18 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         activatePopoverWindow()
     }
 
+    func closePopover() {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+    }
+
     private func activatePopoverWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+        if let popoverWindow = popover.contentViewController?.view.window {
+            popoverWindow.makeKeyAndOrderFront(nil)
+            popoverWindow.makeFirstResponder(nil)
+        }
     }
 
     private func showContextMenu() {
@@ -144,21 +165,41 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         menu.addItem(statusTitle)
         menu.addItem(.separator())
 
-        let openItem = NSMenuItem(title: "打开面板", action: #selector(menuOpenPopover), keyEquivalent: "")
-        openItem.target = self
-        menu.addItem(openItem)
+        let openWorkspaceItem = NSMenuItem(title: "打开控制台…", action: #selector(menuOpenWorkspace), keyEquivalent: "o")
+        openWorkspaceItem.target = self
+        menu.addItem(openWorkspaceItem)
+
+        let createProjectItem = NSMenuItem(title: "新建同步项目…", action: #selector(menuCreateProject), keyEquivalent: "n")
+        createProjectItem.target = self
+        menu.addItem(createProjectItem)
+
+        let openPopoverItem = NSMenuItem(title: "展开快捷菜单", action: #selector(menuOpenPopover), keyEquivalent: "")
+        openPopoverItem.target = self
+        menu.addItem(openPopoverItem)
 
         let refreshItem = NSMenuItem(title: "立即刷新状态", action: #selector(menuRefresh), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 
-        let settingsItem = NSMenuItem(title: "设置…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        menu.addItem(.separator())
+
+        let logsItem = NSMenuItem(title: "查看运行日志…", action: #selector(menuOpenLogs), keyEquivalent: "l")
+        logsItem.target = self
+        menu.addItem(logsItem)
+
+        let settingsItem = NSMenuItem(title: "全局设置…", action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let logsItem = NSMenuItem(title: "查看运行日志", action: #selector(menuOpenLogs), keyEquivalent: "l")
-        logsItem.target = self
-        menu.addItem(logsItem)
+        let updateTitle: String
+        if store.hasVisibleUpdateBadge, let release = store.availableUpdateRelease {
+            updateTitle = "发现新版本 \(release.displayVersion)…"
+        } else {
+            updateTitle = "检查更新…"
+        }
+        let checkUpdateItem = NSMenuItem(title: updateTitle, action: #selector(menuCheckForUpdates), keyEquivalent: "")
+        checkUpdateItem.target = self
+        menu.addItem(checkUpdateItem)
 
         menu.addItem(.separator())
 
@@ -171,14 +212,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         statusItem.menu = nil
     }
 
+    @objc private func menuOpenWorkspace() {
+        store.openWorkspace(section: .projects)
+    }
+
+    @objc private func menuCreateProject() {
+        store.openNewProjectInWorkspace()
+    }
+
     @objc private func menuOpenPopover() {
-        if store.route == .settings || store.route == .logs {
-            if store.isFirstRunGuidedSetup {
-                store.openProjectForm(.create)
-            } else {
-                store.route = .dashboard
-            }
-        }
         showPopover()
     }
 
@@ -187,13 +229,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func menuOpenSettings() {
-        store.openSettings()
-        showPopover()
+        store.openSettingsInWorkspace()
+    }
+
+    @objc private func menuCheckForUpdates() {
+        store.checkForUpdates(userInitiated: true, presentAlertResult: true)
     }
 
     @objc private func menuOpenLogs() {
-        store.openLogs()
-        showPopover()
+        store.openLogsInWorkspace()
     }
 
     @objc private func menuQuit() {
@@ -211,6 +255,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        FloatingTooltipController.shared.hideImmediately()
         store.setPopoverVisible(false)
     }
 }

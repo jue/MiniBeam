@@ -20,6 +20,8 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
     public var mutagenBinaryPath: String?
     public var quitBehavior: QuitBehavior
     public var launchAtLogin: Bool
+    public var autoCheckUpdates: Bool
+    public var skippedUpdateVersion: String?
 
     public static let defaultWeChatCLIPath = "/Applications/wechatwebdevtools.app/Contents/MacOS/cli"
     public static let defaultLocalBaseDirectory = "~/MiniBeam"
@@ -30,6 +32,8 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
         case mutagenBinaryPath
         case quitBehavior
         case launchAtLogin
+        case autoCheckUpdates
+        case skippedUpdateVersion
     }
 
     public init(
@@ -37,13 +41,17 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
         defaultLocalBaseDir: String = GlobalSettings.defaultLocalBaseDirectory,
         mutagenBinaryPath: String? = nil,
         quitBehavior: QuitBehavior = .ask,
-        launchAtLogin: Bool = false
+        launchAtLogin: Bool = false,
+        autoCheckUpdates: Bool = true,
+        skippedUpdateVersion: String? = nil
     ) {
         self.weChatCLIPath = weChatCLIPath
         self.defaultLocalBaseDir = defaultLocalBaseDir
         self.mutagenBinaryPath = mutagenBinaryPath
         self.quitBehavior = quitBehavior
         self.launchAtLogin = launchAtLogin
+        self.autoCheckUpdates = autoCheckUpdates
+        self.skippedUpdateVersion = skippedUpdateVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,6 +64,10 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
         self.mutagenBinaryPath = try container.decodeIfPresent(String.self, forKey: .mutagenBinaryPath)
         self.quitBehavior = try container.decodeIfPresent(QuitBehavior.self, forKey: .quitBehavior) ?? .ask
         self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
+        let rawSkipped = try container.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.skippedUpdateVersion = (rawSkipped?.isEmpty == false) ? rawSkipped : nil
     }
 
     /// Normalizes a WeChat DevTools path: trims whitespace, falls back to the default CLI path when empty,

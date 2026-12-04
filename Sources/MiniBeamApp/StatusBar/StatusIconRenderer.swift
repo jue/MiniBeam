@@ -6,9 +6,21 @@ import MiniBeamCore
 enum StatusIconRenderer {
     private static let iconSize = NSSize(width: 18, height: 18)
 
-    static func image(for status: GlobalMenuBarStatus, animationFrame: Int = 0) -> NSImage {
+    static func image(
+        for status: GlobalMenuBarStatus,
+        animationFrame: Int = 0,
+        hasUpdate: Bool = false
+    ) -> NSImage {
         switch status {
         case .idle:
+            if hasUpdate {
+                return renderBadgedIcon(
+                    baseSymbol: "bolt.horizontal.fill",
+                    baseTint: nil,
+                    badgeColor: NSColor.controlAccentColor,
+                    badgeSymbol: "arrow.down"
+                )
+            }
             return renderBaseTemplateIcon()
         case .watching:
             return renderBadgedIcon(

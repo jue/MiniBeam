@@ -100,6 +100,11 @@ fi
 if [[ -n "${MINIBEAM_BUILD_NUMBER:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${MINIBEAM_BUILD_NUMBER}" "$APP_BUNDLE/Contents/Info.plist"
 fi
+UPDATE_REPO="${MINIBEAM_UPDATE_REPO:-${GITHUB_REPOSITORY:-}}"
+if [[ -n "$UPDATE_REPO" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :MBUpdateGitHubRepository ${UPDATE_REPO}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :MBUpdateGitHubRepository string ${UPDATE_REPO}" "$APP_BUNDLE/Contents/Info.plist"
+fi
 if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi

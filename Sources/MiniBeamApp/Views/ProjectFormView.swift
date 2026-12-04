@@ -3,12 +3,12 @@ import MiniBeamCore
 import SwiftUI
 
 struct ProjectFormView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: AppStore
     let mode: ProjectFormMode
 
     @FocusState private var focusedField: FormField?
     @State private var isTestingSSH: Bool = false
-    @State private var showDeleteConfirm: Bool = false
     @State private var showPassword: Bool = false
     @State private var showPassphrase: Bool = false
     @State private var keyValidationRevision: Int = 0
@@ -104,52 +104,43 @@ struct ProjectFormView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
-            Divider()
+            if !isEditing {
+                createModeHeader
+                Divider()
+            }
 
             if let draft = currentDraft {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         if isGuidedFirstProject {
-                            guidedWelcomeHeader
+                            guidedWelcomeBanner
                         }
 
                         remoteSectionCard(draft)
                         localPreviewSectionCard(draft)
                         advancedOptionsCard(draft)
-
-                        if isEditing {
-                            HStack {
-                                Button(role: .destructive) {
-                                    showDeleteConfirm = true
-                                } label: {
-                                    Label("删除此项目", systemImage: "trash")
-                                        .font(.system(size: 12, weight: .medium))
-                                }
-                                .buttonStyle(.borderless)
-                                .foregroundStyle(.red)
-                                Spacer()
-                            }
-                            .padding(.top, 2)
-                            .padding(.horizontal, 4)
-                        }
                     }
-                    .padding(14)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 500)
 
                 Divider()
                 bottomBar(draft)
             } else {
                 ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 260)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onAppear {
             if store.activeFormDraft?.mode != mode {
-                if store.ensureFormDraft(for: mode) == nil {
-                    store.route = .dashboard
-                }
+                _ = store.ensureFormDraft(for: mode, forceReset: false)
+            }
+        }
+        .onChange(of: mode) { _, newMode in
+            if store.activeFormDraft?.mode != newMode {
+                _ = store.ensureFormDraft(for: newMode, forceReset: false)
             }
         }
         .onChange(of: focusedField) { oldValue, newValue in
@@ -157,116 +148,88 @@ struct ProjectFormView: View {
                 applySmartHostParseIfNeeded(showFeedback: true)
             }
         }
-        .confirmationDialog(
-            "确认删除「\(currentDraft?.name ?? "")」？",
-            isPresented: $showDeleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("删除并清理同步任务", role: .destructive) {
-                if let id = currentDraft?.projectID {
-                    store.deleteProject(id: id)
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("这将停止该项目的同步任务并清除已保存的登录凭据，但不会删除你本地目录中已同步的文件。")
-        }
     }
 
-    // MARK: - Top Bar & Guided Header
+    // MARK: - Create Header & Guided Banner
 
-    private var topBar: some View {
+    private var createModeHeader: some View {
         HStack {
-            if isGuidedFirstProject {
-                Color.clear
-                    .frame(width: 48, height: 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isGuidedFirstProject ? "欢迎使用 MiniBeam · 配置首个项目" : "新建同步项目")
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(.primary)
 
-                Spacer()
-
-                Text("配置首个项目")
-                    .font(.system(size: 13.5, weight: .semibold))
-
-                Spacer()
-
-                Button("跳过") {
-                    store.completeOnboarding(goToDashboard: true)
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .trailing)
-            } else {
-                Button {
-                    store.cancelProjectForm()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("返回")
-                            .font(.system(size: 12.5))
-                    }
-                }
-                .buttonStyle(.borderless)
-                .frame(width: 52, alignment: .leading)
-
-                Spacer()
-
-                Text(isEditing ? "编辑项目" : "新建同步项目")
-                    .font(.system(size: 13.5, weight: .semibold))
-
-                Spacer()
-
-                Color.clear
-                    .frame(width: 52, height: 1)
+                Text("支持直接粘贴 SSH 连接命令自动解析，可随时切换去终端或编辑器复制目录路径")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
             }
+
+            Spacer()
+
+            Button(isGuidedFirstProject ? "稍后配置" : "取消") {
+                store.cancelProjectForm()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(MiniBeamTheme.workspaceBar(for: colorScheme))
     }
 
-    private var guidedWelcomeHeader: some View {
-        HStack(alignment: .center, spacing: 11) {
-            AppBrandIcon(size: 32)
+    private var guidedWelcomeBanner: some View {
+        HStack(alignment: .center, spacing: 12) {
+            AppBrandIcon(size: 36)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("开始同步你的远程小程序")
+            VStack(alignment: .leading, spacing: 3) {
+                Text("将远程编译产物实时镜像到本机")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text("填写远程服务器与产物目录，一键镜像到本地 ~/MiniBeam 目录预览")
-                    .font(.system(size: 11))
+                Text("配置完成后，远程服务器上的小程序产物变动将毫秒级单向同步到本地 ~/MiniBeam 目录，并自动拉起微信开发者工具预览。")
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: MiniBeamTheme.cardCornerRadius, style: .continuous)
+                .fill(Color.accentColor.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: MiniBeamTheme.cardCornerRadius, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.2), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Card 1: Remote Server & Dist Path
 
     private func remoteSectionCard(_ draft: ProjectFormDraft) -> some View {
-        MiniBeamCard {
-            VStack(alignment: .leading, spacing: 11) {
-                SectionTitleRow(title: "远程服务器与产物目录", icon: "server.rack")
+        MiniBeamCard(padding: 15) {
+            VStack(alignment: .leading, spacing: 13) {
+                SectionTitleRow(
+                    title: "远程服务器与产物目录",
+                    icon: "server.rack",
+                    trailing: "支持粘贴 user@host:port 自动解析"
+                )
 
-                // Quick-select chips from ~/.ssh/config, or clean hint when none exist
                 if !store.sshHostEntries.isEmpty {
                     sshQuickPickBar(selectedHost: draft.remoteHost, selectedAuthMode: draft.authMode)
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: "info.circle")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                         Text("直接填写服务器地址和登录方式，无需预先配置 ~/.ssh/config")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
-                // Row 1: Host + compact Port side-by-side
+                // Wide Desktop Row: Host + Port + Username side-by-side
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             fieldLabel("主机地址 / Host")
                             TextField("192.168.1.100 或 dev-server", text: remoteHostBinding)
@@ -278,6 +241,7 @@ struct ProjectFormView: View {
                                 }
                                 .help("支持直接粘贴 ssh -p 2222 root@192.168.1.100 或 root@192.168.1.100:2222 自动解析")
                         }
+                        .frame(maxWidth: .infinity)
 
                         VStack(alignment: .leading, spacing: 4) {
                             fieldLabel("端口")
@@ -287,28 +251,28 @@ struct ProjectFormView: View {
                             )
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 72)
+                            .frame(width: 84)
                             .focused($focusedField, equals: .remotePort)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            fieldLabel("用户名")
+                            TextField(
+                                draft.authMode == .sshConfig ? "可选（免密留空）" : "如 root / ubuntu",
+                                text: remoteUsernameBinding
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 155)
+                            .focused($focusedField, equals: .remoteUsername)
                         }
                     }
 
                     if parsedPortError {
                         Text("端口号需为 1–65535 之间的整数")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.red)
                     }
-                }
-
-                // Row 2: Username
-                VStack(alignment: .leading, spacing: 4) {
-                    fieldLabel("用户名")
-                    TextField(
-                        draft.authMode == .sshConfig ? "可选（SSH Config 已配时留空）" : "例如：root 或 ubuntu",
-                        text: remoteUsernameBinding
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .focused($focusedField, equals: .remoteUsername)
                 }
 
                 // Authentication Mode Picker & Mode-Specific Inputs
@@ -317,38 +281,44 @@ struct ProjectFormView: View {
                 Divider()
                     .opacity(0.6)
 
-                // Framework picker
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        fieldLabel("开发框架")
-                        Circle()
-                            .fill(frameworkAccentColor(draft.framework))
-                            .frame(width: 6, height: 6)
-                    }
-                    Picker("", selection: frameworkBinding) {
-                        ForEach(FrameworkType.allCases) { type in
-                            Text(type.displayName).tag(type)
+                // Framework picker + Remote dist path
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        HStack(spacing: 5) {
+                            fieldLabel("开发框架")
+                            Circle()
+                                .fill(frameworkAccentColor(draft.framework))
+                                .frame(width: 6.5, height: 6.5)
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
+                        .frame(width: 80, alignment: .leading)
 
-                // Remote dist path
-                VStack(alignment: .leading, spacing: 4) {
-                    fieldLabel("远程编译产物目录")
-                    TextField(draft.framework.defaultRemoteDistHint, text: remoteDistPathBinding)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .focused($focusedField, equals: .remoteDistPath)
-                    Text(remotePathHintText(for: draft.framework))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        Picker("", selection: frameworkBinding) {
+                            ForEach(FrameworkType.allCases) { type in
+                                Text(type.displayName).tag(type)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 360)
+
+                        Spacer()
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        fieldLabel("远程编译产物目录")
+                        TextField(draft.framework.defaultRemoteDistHint, text: remoteDistPathBinding)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .focused($focusedField, equals: .remoteDistPath)
+                        Text(remotePathHintText(for: draft.framework))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 // One-click verification button
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Button {
                         runSSHTest()
                     } label: {
@@ -359,14 +329,14 @@ struct ProjectFormView: View {
                                     .scaleEffect(0.75)
                             } else {
                                 Image(systemName: "network")
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 11.5))
                             }
-                            Text("测试连接与目录")
-                                .font(.system(size: 11.5, weight: .medium))
+                            Text("测试 SSH 连接与产物目录")
+                                .font(.system(size: 12, weight: .medium))
                         }
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(!canRunSSHTest)
 
                     Spacer()
@@ -381,27 +351,35 @@ struct ProjectFormView: View {
 
     @ViewBuilder
     private func authSection(_ draft: ProjectFormDraft) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 12) {
                 fieldLabel("认证方式")
+                    .frame(width: 80, alignment: .leading)
+
                 Picker("", selection: authModeBinding) {
-                    ForEach(SSHAuthMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                    ForEach(SSHAuthMode.allCases) { authMode in
+                        Text(authMode.displayName).tag(authMode)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .frame(maxWidth: 300)
+
+                if draft.authMode == .sshConfig {
+                    Text("使用 ~/.ssh/config 或默认密钥免密连接")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
             }
 
             switch draft.authMode {
             case .sshConfig:
-                Text("使用 ~/.ssh/config、ssh-agent 或本机默认密钥免密连接")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-
+                EmptyView()
             case .privateKey:
                 privateKeyAuthFields(draft)
-
             case .password:
                 passwordAuthFields(draft)
             }
@@ -411,104 +389,107 @@ struct ProjectFormView: View {
     private func privateKeyAuthFields(_ draft: ProjectFormDraft) -> some View {
         let validation = privateKeyValidation(for: draft)
 
-        return VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                fieldLabel("私钥路径")
-                HStack(spacing: 6) {
-                    TextField("~/.ssh/id_ed25519 或 .pem 文件", text: identityFilePathBinding)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .focused($focusedField, equals: .identityFilePath)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    fieldLabel("私钥文件路径")
+                    HStack(spacing: 6) {
+                        TextField("~/.ssh/id_ed25519 或 .pem 文件", text: identityFilePathBinding)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .focused($focusedField, equals: .identityFilePath)
 
-                    Button("选择…") {
-                        choosePrivateKeyFile()
+                        Button("选择…") {
+                            Task { await choosePrivateKeyFile() }
+                        }
+                        .controlSize(.regular)
                     }
-                    .controlSize(.small)
                 }
+                .frame(maxWidth: .infinity)
 
-                if let validation, !validation.isValid, let warning = validation.warningMessage {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.orange)
-                            .padding(.top, 1)
-
-                        Text(warning)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Spacer(minLength: 4)
-
-                        if case .permissionsTooOpen(let expandedPath, _) = validation {
-                            Button("修复权限") {
-                                if store.fixPrivateKeyPermissions(atPath: expandedPath) {
-                                    keyValidationRevision += 1
-                                    updateDraft { $0.sshTestResult = nil }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        fieldLabel("私钥口令（无加密留空）")
+                        Spacer()
+                        if draft.hasExistingSavedSecret {
+                            Button("清除") {
+                                updateDraft { mutable in
+                                    mutable.passphraseInput = ""
+                                    mutable.hasExistingSavedSecret = false
+                                    mutable.clearSavedSecretRequested = true
+                                    mutable.sshTestResult = nil
                                 }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .help("清除已保存的私钥口令（保存后生效）")
                         }
                     }
-                    .padding(7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.orange.opacity(0.1))
-                    )
-                }
-            }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    fieldLabel("私钥口令（无加密留空）")
-                    Spacer()
-                    if draft.hasExistingSavedSecret {
-                        Button("清除") {
-                            updateDraft { mutable in
-                                mutable.passphraseInput = ""
-                                mutable.hasExistingSavedSecret = false
-                                mutable.clearSavedSecretRequested = true
-                                mutable.sshTestResult = nil
+                    HStack(spacing: 5) {
+                        Group {
+                            if showPassphrase {
+                                TextField(
+                                    draft.hasExistingSavedSecret ? "已保存口令，留空不变" : "无加密可留空",
+                                    text: passphraseInputBinding
+                                )
+                            } else {
+                                SecureField(
+                                    draft.hasExistingSavedSecret ? "已保存口令，留空不变" : "无加密可留空",
+                                    text: passphraseInputBinding
+                                )
                             }
                         }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .help("清除已保存的私钥口令（保存项目后生效）")
-                    }
-                }
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .focused($focusedField, equals: .passphrase)
 
-                HStack(spacing: 5) {
-                    Group {
-                        if showPassphrase {
-                            TextField(
-                                draft.hasExistingSavedSecret ? "已保存口令，留空保持不变" : "无加密可留空",
-                                text: passphraseInputBinding
-                            )
-                        } else {
-                            SecureField(
-                                draft.hasExistingSavedSecret ? "已保存口令，留空保持不变" : "无加密可留空",
-                                text: passphraseInputBinding
-                            )
+                        HoverIconButton(
+                            systemName: showPassphrase ? "eye.slash" : "eye",
+                            help: showPassphrase ? "隐藏口令" : "显示口令",
+                            size: 11.5,
+                            frameSize: 24
+                        ) {
+                            showPassphrase.toggle()
                         }
                     }
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
-                    .focused($focusedField, equals: .passphrase)
+                }
+                .frame(width: 220)
+            }
 
-                    HoverIconButton(
-                        systemName: showPassphrase ? "eye.slash" : "eye",
-                        help: showPassphrase ? "隐藏口令" : "显示口令",
-                        size: 11.5,
-                        frameSize: 24
-                    ) {
-                        showPassphrase.toggle()
+            if let validation, !validation.isValid, let warning = validation.warningMessage {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+
+                    Text(warning)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 4)
+
+                    if case .permissionsTooOpen(let expandedPath, _) = validation {
+                        Button("修复权限 (0600)") {
+                            if store.fixPrivateKeyPermissions(atPath: expandedPath) {
+                                keyValidationRevision += 1
+                                updateDraft { $0.sshTestResult = nil }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.orange.opacity(0.1))
+                )
             }
         }
-        .padding(9)
+        .padding(11)
         .background(
             RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
                 .fill(MiniBeamTheme.surfaceFill)
@@ -522,8 +503,8 @@ struct ProjectFormView: View {
     private func passwordAuthFields(_ draft: ProjectFormDraft) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
-                fieldLabel("登录密码")
-                HStack(spacing: 5) {
+                fieldLabel("服务器登录密码")
+                HStack(spacing: 6) {
                     Group {
                         if showPassword {
                             TextField(
@@ -539,6 +520,7 @@ struct ProjectFormView: View {
                     }
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
+                    .frame(maxWidth: 340)
                     .focused($focusedField, equals: .password)
 
                     HoverIconButton(
@@ -549,21 +531,21 @@ struct ProjectFormView: View {
                     ) {
                         showPassword.toggle()
                     }
+
+                    Spacer()
                 }
             }
 
-            HStack(alignment: .top, spacing: 5) {
+            HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 1)
-                Text("密码仅安全存储在本机受保护凭据库中，不写入明文配置")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text("密码仅安全加密存储在本机受保护凭据保险箱中，不写入明文配置文件")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(9)
+        .padding(11)
         .background(
             RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
                 .fill(MiniBeamTheme.surfaceFill)
@@ -576,16 +558,16 @@ struct ProjectFormView: View {
 
     private func sshQuickPickBar(selectedHost: String, selectedAuthMode: SSHAuthMode) -> some View {
         let trimmedSelected = selectedHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let primaryEntries = Array(store.sshHostEntries.prefix(6))
-        let overflowEntries = Array(store.sshHostEntries.dropFirst(6))
+        let primaryEntries = Array(store.sshHostEntries.prefix(8))
+        let overflowEntries = Array(store.sshHostEntries.dropFirst(8))
 
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Image(systemName: "terminal")
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-                Text("快速选择（~/.ssh/config）")
-                    .font(.system(size: 10.5))
+                Text("从 ~/.ssh/config 快速填入")
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
 
@@ -597,10 +579,10 @@ struct ProjectFormView: View {
                             selectSSHHostEntry(entry)
                         } label: {
                             Text(entry.alias)
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium, design: .monospaced))
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced))
                                 .lineLimit(1)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
                                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                                 .background(
                                     Capsule()
@@ -631,8 +613,8 @@ struct ProjectFormView: View {
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 8.5, weight: .semibold))
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
                             .foregroundStyle(.secondary)
                             .background(
                                 Capsule()
@@ -664,7 +646,7 @@ struct ProjectFormView: View {
                         return (
                             "info.circle.fill",
                             .blue,
-                            "SSH 连通正常（\(result.latencyMs)ms），目录已存在（暂未检测到 app.json / project.config.json，请确认编译产物路径）",
+                            "SSH 连通正常（\(result.latencyMs)ms），目录已存在（暂未检测到 app.json / project.config.json，请确认产物路径）",
                             nil
                         )
                     } else {
@@ -679,7 +661,7 @@ struct ProjectFormView: View {
                     return (
                         "exclamationmark.triangle.fill",
                         .orange,
-                        "SSH 连通正常（\(result.latencyMs)ms），远程目录尚未生成；仍可先保存，启动前请先在远程编译",
+                        "SSH 连通正常（\(result.latencyMs)ms），远程目录尚未生成；仍可先保存，启动同步前请先在远程执行编译",
                         nil
                     )
                 } else {
@@ -701,21 +683,21 @@ struct ProjectFormView: View {
         }()
 
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: 7) {
                 Image(systemName: status.icon)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(status.color)
                     .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(status.message)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(status.color)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let detail = status.detail, !detail.isEmpty {
                         Text(detail)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -732,11 +714,11 @@ struct ProjectFormView: View {
                         }
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                 }
             }
         }
-        .padding(8)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
@@ -751,45 +733,53 @@ struct ProjectFormView: View {
     // MARK: - Card 2: Local Directory & Preview
 
     private func localPreviewSectionCard(_ draft: ProjectFormDraft) -> some View {
-        MiniBeamCard {
-            VStack(alignment: .leading, spacing: 11) {
-                SectionTitleRow(title: "本地目录与预览", icon: "folder.fill")
+        MiniBeamCard(padding: 15) {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitleRow(title: "本地目录与微信预览联动", icon: "folder.fill")
 
-                VStack(alignment: .leading, spacing: 4) {
-                    fieldLabel("项目名称")
-                    TextField("填写远程目录后自动推断，或手动输入", text: nameBinding)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .focused($focusedField, equals: .name)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    fieldLabel("本地预览目录")
-                    HStack(spacing: 6) {
-                        TextField("~/MiniBeam/my-app", text: localPreviewPathBinding)
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        fieldLabel("项目名称")
+                        TextField("填写远程目录后自动推断，或手动输入", text: nameBinding)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .focused($focusedField, equals: .localPreviewPath)
-
-                        Button("选择…") {
-                            chooseLocalDirectory()
-                        }
-                        .controlSize(.small)
+                            .font(.system(size: 12))
+                            .focused($focusedField, equals: .name)
                     }
+                    .frame(width: 210)
 
-                    Text("默认存于可见目录 ~/MiniBeam，方便 Finder 与微信开发者工具打开")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        fieldLabel("本地预览目录")
+                        HStack(spacing: 6) {
+                            TextField("~/MiniBeam/my-app", text: localPreviewPathBinding)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .focused($focusedField, equals: .localPreviewPath)
+
+                            Button("选择…") {
+                                Task { await chooseLocalDirectory() }
+                            }
+                            .controlSize(.regular)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+
+                Text("默认存放在个人可见目录 ~/MiniBeam 下，方便直接用 Finder 或微信开发者工具查看。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
 
                 Divider()
                     .opacity(0.6)
 
                 HStack(spacing: 8) {
-                    Text("首次同步完成后自动打开微信开发者工具")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("首次同步就绪后自动拉起微信开发者工具")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.primary)
+                        Text("当远程产物首次完整同步到本地目录后，自动调用微信 CLI 打开该项目")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
 
                     Spacer(minLength: 8)
 
@@ -802,7 +792,7 @@ struct ProjectFormView: View {
         }
     }
 
-    // MARK: - Card 3: Advanced Options (Collapsible)
+    // MARK: - Card 3: Advanced Options
 
     private func advancedOptionsCard(_ draft: ProjectFormDraft) -> some View {
         let ruleCount = draft.ignoreRulesText
@@ -811,19 +801,20 @@ struct ProjectFormView: View {
             .filter { !$0.isEmpty }
             .count
 
-        return MiniBeamCard {
+        return MiniBeamCard(padding: 15) {
             DisclosureGroup(isExpanded: isAdvancedExpandedBinding) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 11) {
                     Divider()
                         .opacity(0.6)
                         .padding(.top, 4)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
                         fieldLabel("同步模式")
-                        Text("单向镜像（远程 → 本地，不修改服务器文件）")
-                            .font(.system(size: 11))
+                            .frame(width: 70, alignment: .leading)
+                        Text("单向镜像（one-way-replica：远程 → 本地，绝不反向覆盖服务器源码或产物）")
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
@@ -832,16 +823,17 @@ struct ProjectFormView: View {
                             )
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         fieldLabel("忽略规则（每行一条）")
                         TextEditor(text: ignoreRulesBinding)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .frame(height: 66)
-                            .padding(4)
+                            .font(.system(size: 12, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 82)
+                            .padding(5)
                             .focused($focusedField, equals: .ignoreRules)
                             .background(
                                 RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
-                                    .fill(Color(nsColor: .textBackgroundColor))
+                                    .fill(MiniBeamTheme.inputSurfaceFill(for: colorScheme))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
                                             .stroke(MiniBeamTheme.subtleBorder, lineWidth: 1)
@@ -853,55 +845,81 @@ struct ProjectFormView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Text("高级选项")
-                        .font(.system(size: 12, weight: .semibold))
+                    Text("高级同步选项")
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Spacer()
                     Text("单向镜像 · \(ruleCount) 条忽略规则")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             }
         }
     }
 
-    // MARK: - Bottom Bar
+    // MARK: - Sticky Bottom Action Bar
 
     private func bottomBar(_ draft: ProjectFormDraft) -> some View {
-        HStack(spacing: 8) {
-            Button(isGuidedFirstProject ? "稍后配置" : "取消") {
-                store.cancelProjectForm()
-            }
-            .keyboardShortcut(.cancelAction)
+        let dirty = store.isFormDirty
 
-            Spacer()
-
+        return HStack(spacing: 10) {
             if isEditing {
-                Button("保存修改") {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dirty ? Color.orange : Color.green.opacity(0.75))
+                        .frame(width: 6.5, height: 6.5)
+
+                    Text(dirty ? "存在未保存的配置修改" : "配置已保存")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(dirty ? .primary : .secondary)
+                }
+
+                Spacer()
+
+                if dirty {
+                    Button("还原修改") {
+                        store.discardFormChanges()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                }
+
+                Button("保存配置") {
                     save(startImmediately: false)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!isValid)
+                .controlSize(.regular)
+                .disabled(!dirty || !isValid)
                 .keyboardShortcut(focusedField == .ignoreRules ? nil : .defaultAction)
             } else {
+                Button(isGuidedFirstProject ? "稍后配置" : "取消") {
+                    store.cancelProjectForm()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Spacer()
+
                 Button("仅保存") {
                     save(startImmediately: false)
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.regular)
                 .disabled(!isValid)
 
                 Button("保存并开始同步") {
                     save(startImmediately: true)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
                 .disabled(!isValid)
                 .keyboardShortcut(focusedField == .ignoreRules ? nil : .defaultAction)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(MiniBeamTheme.workspaceBar(for: colorScheme))
     }
 
     // MARK: - Draft Bindings
@@ -1128,20 +1146,8 @@ struct ProjectFormView: View {
 
     private func fieldLabel(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(.secondary)
-    }
-
-    private func abbreviatingHomeDirectory(_ path: String) -> String {
-        let home = NSHomeDirectory()
-        if path == home {
-            return "~"
-        }
-        let homePrefix = home + "/"
-        if path.hasPrefix(homePrefix) {
-            return "~/" + path.dropFirst(homePrefix.count)
-        }
-        return path
     }
 
     private func remotePathHintText(for framework: FrameworkType) -> String {
@@ -1151,7 +1157,7 @@ struct ProjectFormView: View {
         case .uniapp:
             return "Uni-app 微信小程序产物通常位于 <项目目录>/dist/dev/mp-weixin"
         case .native:
-            return "原生小程序填写包含 app.json / project.config.json 的目录"
+            return "原生小程序填写包含 app.json / project.config.json 的根目录"
         case .custom:
             return "填写远程服务器上最终给微信开发者工具打开的编译产物目录"
         }
@@ -1161,7 +1167,6 @@ struct ProjectFormView: View {
         updateDraft { draft in
             draft.authMode = .sshConfig
             draft.remoteHost = entry.alias
-            // ~/.ssh/config already carries User/Port for this alias; keep overrides empty.
             draft.remoteUsername = ""
             draft.remotePortText = ""
             draft.hasExistingSavedSecret = false
@@ -1172,9 +1177,6 @@ struct ProjectFormView: View {
     private func shouldAutoParseImmediately(oldValue: String, newValue: String) -> Bool {
         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, oldValue != newValue else { return false }
-
-        // Single-character typing or deletion is deferred until blur/submit/test/save
-        // so typing `root@1.2.3.4:2222` or `ssh dev-server` manually is never interrupted mid-keystroke.
         return !SSHInputParser.isSingleCharacterEdit(from: oldValue, to: newValue)
     }
 
@@ -1284,10 +1286,9 @@ struct ProjectFormView: View {
         }
     }
 
-    private func choosePrivateKeyFile() {
+    private func choosePrivateKeyFile() async {
         let currentKeyPath = currentDraft?.identityFilePath.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let chosenPath: String? = store.withModalPanel {
-            let panel = NSOpenPanel()
+        let chosenPath = await FilePanelHelper.pickPath(store: store) { panel in
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
             panel.allowsMultipleSelection = false
@@ -1311,15 +1312,10 @@ struct ProjectFormView: View {
                     panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 }
             }
-
-            if panel.runModal() == .OK {
-                return panel.url?.path
-            }
-            return nil
         }
 
         if let chosenPath {
-            let displayPath = abbreviatingHomeDirectory(chosenPath)
+            let displayPath = FilePanelHelper.abbreviatingHomeDirectory(chosenPath)
             updateDraft { draft in
                 draft.identityFilePath = displayPath
                 draft.sshTestResult = nil
@@ -1328,11 +1324,10 @@ struct ProjectFormView: View {
         }
     }
 
-    private func chooseLocalDirectory() {
+    private func chooseLocalDirectory() async {
         let currentPath = currentDraft?.localPreviewPath ?? ""
         let defaultBasePath = store.config.globalSettings.defaultLocalBaseDir
-        let chosenPath: String? = store.withModalPanel {
-            let panel = NSOpenPanel()
+        let chosenPath = await FilePanelHelper.pickPath(store: store) { panel in
             panel.canChooseFiles = false
             panel.canChooseDirectories = true
             panel.canCreateDirectories = true
@@ -1349,15 +1344,10 @@ struct ProjectFormView: View {
             } else {
                 panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
             }
-
-            if panel.runModal() == .OK {
-                return panel.url?.path
-            }
-            return nil
         }
 
         if let chosenPath {
-            let displayPath = abbreviatingHomeDirectory(chosenPath)
+            let displayPath = FilePanelHelper.abbreviatingHomeDirectory(chosenPath)
             updateDraft { draft in
                 draft.localPreviewPath = displayPath
                 draft.localPathManuallyEdited = true

@@ -39,6 +39,7 @@ jobs:
         env:
           MINIBEAM_FORCE_DOWNLOAD_MUTAGEN: "1"
           MINIBEAM_BUILD_NUMBER: ${{ github.run_number }}
+          MINIBEAM_UPDATE_REPO: ${{ github.repository }}
         run: ./scripts/package.sh
 
       - name: Upload build artifacts

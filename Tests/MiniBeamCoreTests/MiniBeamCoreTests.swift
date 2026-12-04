@@ -1908,3 +1908,28 @@ struct InputPasteSanitizationTests {
         #expect(SSHInputParser.isSingleCharacterEdit(from: "abc", to: "abc") == false)
     }
 }
+
+@Suite("PollingMode Tests")
+struct PollingModeTests {
+    @Test("Resolves adaptive polling intervals across popover and desktop window visibility")
+    func resolvesAdaptiveIntervals() {
+        let idleState = ProjectRuntimeState(phase: .idle)
+        let watchingState = ProjectRuntimeState(phase: .watching)
+        let syncingState = ProjectRuntimeState(phase: .syncing(detail: "传输中"))
+
+        // Suspended when no active sessions exist, even if UI is open
+        #expect(PollingMode.resolve(uiVisible: true, states: []) == .suspended)
+        #expect(PollingMode.resolve(uiVisible: true, states: [idleState]) == .suspended)
+        #expect(PollingMode.resolve(uiVisible: false, states: [idleState]) == .suspended)
+
+        // Fast (1.0s) when UI (popover or main window) is visible and syncing
+        #expect(PollingMode.resolve(uiVisible: true, states: [watchingState, syncingState]) == .fast)
+
+        // Normal (2.0s) when UI is visible and all active sessions are watching
+        #expect(PollingMode.resolve(uiVisible: true, states: [watchingState]) == .normal)
+
+        // Background (6.0s) when both popover and main window are closed while sessions are active
+        #expect(PollingMode.resolve(uiVisible: false, states: [watchingState]) == .background)
+        #expect(PollingMode.resolve(uiVisible: false, states: [syncingState]) == .background)
+    }
+}

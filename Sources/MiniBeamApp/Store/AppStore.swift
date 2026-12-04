@@ -8,18 +8,93 @@ public enum ProjectFormMode: Hashable, Equatable, Sendable {
     case edit(UUID)
 }
 
-public enum PopoverRoute: Equatable, Sendable {
-    case dashboard
-    case projectForm(ProjectFormMode)
-    case settings
+public enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
+    case projects
     case logs
-    case onboarding
+    case settings
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .projects: return "项目管理"
+        case .logs: return "运行日志"
+        case .settings: return "全局设置"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .projects: return "square.stack.3d.up"
+        case .logs: return "terminal"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+public enum ProjectWorkspaceSelection: Hashable, Equatable, Sendable {
+    case project(UUID)
+    case createNew
 }
 
 public enum ProjectSecretUpdate: Equatable, Sendable {
     case keepExisting
     case set(String)
     case clear
+}
+
+public enum AppUpdateUIState: Equatable, Sendable {
+    case idle
+    case checking
+    case upToDate(checkedAt: Date)
+    case available(AppReleaseInfo)
+    case downloading(release: AppReleaseInfo, receivedBytes: Int64, expectedBytes: Int64?)
+    case verifying(release: AppReleaseInfo)
+    case extracting(release: AppReleaseInfo)
+    case readyToInstall(PreparedAppUpdate)
+    case installing(release: AppReleaseInfo)
+    case failed(message: String, fallbackRelease: AppReleaseInfo?)
+
+    public var activeRelease: AppReleaseInfo? {
+        switch self {
+        case .available(let release),
+             .downloading(let release, _, _),
+             .verifying(let release),
+             .extracting(let release),
+             .installing(let release):
+            return release
+        case .readyToInstall(let prepared):
+            return prepared.release
+        case .failed(_, let fallback):
+            return fallback
+        case .idle, .checking, .upToDate:
+            return nil
+        }
+    }
+
+    public var isBusy: Bool {
+        switch self {
+        case .checking, .downloading, .verifying, .extracting, .installing:
+            return true
+        case .idle, .upToDate, .available, .readyToInstall, .failed:
+            return false
+        }
+    }
+
+    public var isTransferringOrPreparing: Bool {
+        switch self {
+        case .downloading, .verifying, .extracting, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+public enum UpdateAlertKind: Equatable, Sendable {
+    case updateAvailable(AppReleaseInfo)
+    case upToDate(currentVersion: String)
+    case checkFailed(message: String)
 }
 
 public struct ProjectFormDraft: Equatable, Sendable {
@@ -116,17 +191,26 @@ public final class AppStore {
     public private(set) var sshHostEntries: [SSHHostEntry] = []
     public private(set) var logs: [LogEntry] = []
 
-    public var route: PopoverRoute = .dashboard
+    // Desktop Workspace Navigation State
+    public var workspaceSection: WorkspaceSection = .projects
+    public var projectSelection: ProjectWorkspaceSelection? = nil
     public var activeFormDraft: ProjectFormDraft?
-    public private(set) var shouldShowOnboardingSteps: Bool = false
+    public var logWarningsOnly: Bool = false
+    public var logSourceFilter: String? = nil
+
     public var isCheckingDiagnostics: Bool = false
     public var isPresentingModalPanel: Bool = false
     public var showWeChatPortGuide: Bool = false
     public var toastMessage: String? = nil
 
-    public private(set) var isPopoverVisible: Bool = false
+    // Software Update State
+    public private(set) var updateState: AppUpdateUIState = .idle
+    public private(set) var lastUpdateCheckAt: Date? = nil
+    public private(set) var isTerminatingForUpdate: Bool = false
 
-    private var settingsReturnRoute: PopoverRoute = .dashboard
+    public private(set) var isPopoverVisible: Bool = false
+    public private(set) var isMainWindowVisible: Bool = false
+
     private let configStore: ConfigStore
     private let credentialStore: any CredentialStoring
     private let sshRuntimeManager: SSHRuntimeManager
@@ -138,11 +222,19 @@ public final class AppStore {
     private let mutagenService: MutagenService
     private let weChatService: WeChatDevToolsService
     private let diagnosticsService: DiagnosticsService
+    private let updateService: AppUpdateService
     private let coordinator: SyncCoordinator
     private var pollingScheduler: PollingScheduler?
     private var toastDismissTask: Task<Void, Never>?
+    private var updateDownloadTask: Task<Void, Never>?
+    private var periodicUpdateCheckTask: Task<Void, Never>?
+    private var preparedUpdate: PreparedAppUpdate?
 
     public var onRequestQuit: (() -> Void)?
+    public var onRequestOpenMainWindow: (() -> Void)?
+    public var onRequestClosePopover: (() -> Void)?
+    public var onPresentWeChatPortGuide: (() -> Void)?
+    public var onPresentUpdateAlert: ((UpdateAlertKind) -> Void)?
     public var onModalPanelPresentationChanged: ((Bool) -> Void)?
 
     public init(
@@ -172,8 +264,6 @@ public final class AppStore {
             sshRuntimeManager: sshRuntimeManager
         )
 
-        // Thread-safe snapshots of dynamic paths read from config store;
-        // falls back to the slim embedded Mutagen bundled in MiniBeam.app, then system PATH.
         let mutagenService = MutagenService(
             processRunner: runner,
             environmentResolver: envResolver,
@@ -200,6 +290,11 @@ public final class AppStore {
             weChatService: weChatService
         )
 
+        self.updateService = AppUpdateService(
+            processRunner: runner,
+            logBuffer: logBuffer
+        )
+
         let coordinator = SyncCoordinator(
             mutagenService: mutagenService,
             sshService: sshService,
@@ -217,15 +312,17 @@ public final class AppStore {
         }
         self.pollingScheduler = scheduler
 
-        // On first launch (no projects and onboarding not completed), go straight to creating the first project.
+        self.sshHostEntries = sshConfigParser.parseDefaultConfig()
+        self.workspaceSection = .projects
+
         if loadedConfig.projects.isEmpty && !loadedConfig.hasCompletedOnboarding {
-            self.shouldShowOnboardingSteps = false
-            self.sshHostEntries = sshConfigParser.parseDefaultConfig()
-            self.ensureFormDraft(for: .create)
-            self.route = .projectForm(.create)
+            self.projectSelection = .createNew
+            self.ensureFormDraft(for: .create, forceReset: true)
+        } else if let first = loadedConfig.projects.first {
+            self.projectSelection = .project(first.id)
+            self.ensureFormDraft(for: .edit(first.id), forceReset: true)
         } else {
-            self.shouldShowOnboardingSteps = false
-            self.route = .dashboard
+            self.projectSelection = nil
         }
 
         Task {
@@ -245,6 +342,10 @@ public final class AppStore {
 
     public var isFirstRunGuidedSetup: Bool {
         config.projects.isEmpty && !config.hasCompletedOnboarding
+    }
+
+    public var isAnySurfaceVisible: Bool {
+        isPopoverVisible || isMainWindowVisible
     }
 
     public var mutagenSource: MutagenSource {
@@ -305,12 +406,109 @@ public final class AppStore {
         runtimeStates.values.filter { $0.phase.isActive }.count
     }
 
+    public var errorProjectCount: Int {
+        runtimeStates.values.filter {
+            if case .error = $0.phase { return true }
+            return false
+        }.count
+    }
+
     public var hasRunningSessions: Bool {
         activeProjectCount > 0
     }
 
+    public var warningOrErrorLogCount: Int {
+        logs.filter { $0.level == .error || $0.level == .warning }.count
+    }
+
+    public var currentAppVersion: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0.0"
+    }
+
+    public var currentBuildNumber: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1"
+    }
+
+    public var availableUpdateRelease: AppReleaseInfo? {
+        updateState.activeRelease
+    }
+
+    public var shouldShowUpdateBanner: Bool {
+        switch updateState {
+        case .available(let release):
+            return config.globalSettings.skippedUpdateVersion != release.versionString
+        case .downloading, .verifying, .extracting, .readyToInstall, .installing:
+            return true
+        case .idle, .checking, .upToDate, .failed:
+            return false
+        }
+    }
+
+    public var hasVisibleUpdateBadge: Bool {
+        shouldShowUpdateBanner
+    }
+
     public func runtimeState(for projectID: UUID) -> ProjectRuntimeState {
         runtimeStates[projectID] ?? ProjectRuntimeState()
+    }
+
+    public func project(for id: UUID) -> SyncProject? {
+        config.projects.first(where: { $0.id == id })
+    }
+
+    public var isFormDirty: Bool {
+        guard let draft = activeFormDraft else { return false }
+        switch draft.mode {
+        case .create:
+            return !draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !draft.remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !draft.remotePortText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !draft.identityFilePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !draft.passwordInput.isEmpty
+                || !draft.passphraseInput.isEmpty
+
+        case .edit(let id):
+            guard let saved = config.projects.first(where: { $0.id == id }) else {
+                return false
+            }
+            let draftName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draftHost = draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draftUser = draft.remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+            let savedUser = saved.remote.trimmedUsername ?? ""
+            let draftPort = draft.remotePortText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let savedPort = saved.remote.validPort.map(String.init) ?? ""
+            let draftIdentity = draft.authMode == .privateKey
+                ? draft.identityFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            let savedIdentity = saved.remote.authMode == .privateKey
+                ? (saved.remote.trimmedIdentityFilePath ?? "")
+                : ""
+            let draftDist = draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draftLocal = draft.localPreviewPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draftIgnores = draft.ignoreRulesText
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+
+            return draftName != saved.name
+                || draft.framework != saved.framework
+                || draftHost != saved.remote.trimmedHost
+                || draftUser != savedUser
+                || draftPort != savedPort
+                || draft.authMode != saved.remote.authMode
+                || draftIdentity != savedIdentity
+                || !draft.passwordInput.isEmpty
+                || !draft.passphraseInput.isEmpty
+                || draft.clearSavedSecretRequested
+                || draftDist != saved.remote.trimmedDistPath
+                || draftLocal != saved.local.previewPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                || draftIgnores != saved.syncOptions.normalizedIgnores
+                || draft.autoOpenDevTools != saved.syncOptions.autoOpenDevTools
+        }
     }
 
     // MARK: - Modal Panel Helper
@@ -325,17 +523,91 @@ public final class AppStore {
         return action()
     }
 
-    // MARK: - Navigation & Form Draft Persistence
+    // MARK: - Workspace Navigation & Form Draft Management
 
-    public func openProjectForm(_ mode: ProjectFormMode) {
+    public func openWorkspace(section: WorkspaceSection = .projects) {
+        workspaceSection = section
+        if section == .projects {
+            ensureValidProjectSelection()
+        }
+        onRequestClosePopover?()
+        onRequestOpenMainWindow?()
+    }
+
+    public func openNewProjectInWorkspace() {
         reloadSSHHosts()
-        ensureFormDraft(for: mode)
-        route = .projectForm(mode)
+        projectSelection = .createNew
+        ensureFormDraft(for: .create, forceReset: false)
+        openWorkspace(section: .projects)
+    }
+
+    public func openProjectInWorkspace(_ id: UUID) {
+        reloadSSHHosts()
+        selectWorkspaceProject(id)
+        openWorkspace(section: .projects)
+    }
+
+    public func openLogsInWorkspace(sourceFilter: String? = nil, warningsOnly: Bool = false) {
+        logSourceFilter = sourceFilter
+        logWarningsOnly = warningsOnly
+        Task { await refreshLogs() }
+        openWorkspace(section: .logs)
+    }
+
+    public func openSettingsInWorkspace() {
+        Task { await runDiagnostics() }
+        openWorkspace(section: .settings)
+    }
+
+    public func selectWorkspaceProject(_ id: UUID) {
+        guard config.projects.contains(where: { $0.id == id }) else { return }
+        projectSelection = .project(id)
+        ensureFormDraft(for: .edit(id), forceReset: true)
+    }
+
+    public func beginCreateProjectInWorkspace() {
+        reloadSSHHosts()
+        projectSelection = .createNew
+        ensureFormDraft(for: .create, forceReset: true)
+    }
+
+    public func discardFormChanges() {
+        guard let draft = activeFormDraft else { return }
+        ensureFormDraft(for: draft.mode, forceReset: true)
+    }
+
+    private func ensureValidProjectSelection() {
+        switch projectSelection {
+        case .createNew:
+            ensureFormDraft(for: .create, forceReset: false)
+        case .project(let id):
+            if config.projects.contains(where: { $0.id == id }) {
+                ensureFormDraft(for: .edit(id), forceReset: false)
+            } else if let first = config.projects.first {
+                projectSelection = .project(first.id)
+                ensureFormDraft(for: .edit(first.id), forceReset: true)
+            } else {
+                projectSelection = isFirstRunGuidedSetup ? .createNew : nil
+                if projectSelection == .createNew {
+                    ensureFormDraft(for: .create, forceReset: false)
+                } else {
+                    activeFormDraft = nil
+                }
+            }
+        case nil:
+            if isFirstRunGuidedSetup {
+                projectSelection = .createNew
+                ensureFormDraft(for: .create, forceReset: false)
+            } else if let first = config.projects.first {
+                projectSelection = .project(first.id)
+                ensureFormDraft(for: .edit(first.id), forceReset: true)
+            }
+        }
     }
 
     @discardableResult
-    public func ensureFormDraft(for mode: ProjectFormMode) -> ProjectFormDraft? {
-        if let existing = activeFormDraft, existing.mode == mode {
+    public func ensureFormDraft(for mode: ProjectFormMode, forceReset: Bool = false) -> ProjectFormDraft? {
+        if !forceReset, let existing = activeFormDraft, existing.mode == mode {
             return existing
         }
 
@@ -417,41 +689,31 @@ public final class AppStore {
     }
 
     public func cancelProjectForm() {
-        activeFormDraft = nil
         if isFirstRunGuidedSetup {
-            completeOnboarding(goToDashboard: true)
+            completeOnboarding()
+            return
+        }
+        activeFormDraft = nil
+        if let first = config.projects.first {
+            projectSelection = .project(first.id)
+            ensureFormDraft(for: .edit(first.id), forceReset: true)
         } else {
-            route = .dashboard
+            projectSelection = nil
         }
     }
 
-    public func completeOnboarding(goToDashboard: Bool = true) {
+    public func completeOnboarding() {
         if !config.hasCompletedOnboarding {
             config.hasCompletedOnboarding = true
             persistConfig()
         }
-        if goToDashboard {
-            activeFormDraft = nil
-            route = .dashboard
-        }
-    }
-
-    public func openSettings(returnTo: PopoverRoute? = nil) {
-        let targetReturn = returnTo ?? route
-        if targetReturn != .settings {
-            settingsReturnRoute = targetReturn
-        }
-        Task { await runDiagnostics() }
-        route = .settings
-    }
-
-    public func closeSettings() {
-        if settingsReturnRoute == .settings {
-            route = .dashboard
+        activeFormDraft = nil
+        if let first = config.projects.first {
+            projectSelection = .project(first.id)
+            ensureFormDraft(for: .edit(first.id), forceReset: true)
         } else {
-            route = settingsReturnRoute
+            projectSelection = nil
         }
-        settingsReturnRoute = .dashboard
     }
 
     @discardableResult
@@ -514,6 +776,7 @@ public final class AppStore {
                         guard let self else { return }
                         if error.isWeChatPortError {
                             self.showWeChatPortGuide = true
+                            self.onPresentWeChatPortGuide?()
                         } else if let desc = error.errorDescription {
                             self.showToast(desc)
                         }
@@ -528,10 +791,36 @@ public final class AppStore {
         await coordinator.reconcileOnLaunch(projects: config.projects)
         await refreshLogs()
         await updatePollingSchedule()
+
+        if let updatedFrom = Self.extractUpdatedFromArgument() {
+            showToast("已从 v\(updatedFrom) 成功升级至 v\(currentAppVersion)")
+        }
+
+        startPeriodicUpdateChecker()
+    }
+
+    private static func extractUpdatedFromArgument() -> String? {
+        let args = CommandLine.arguments
+        guard let idx = args.firstIndex(of: "--updated-from"),
+              idx + 1 < args.count else {
+            return nil
+        }
+        let prev = args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return prev.isEmpty ? nil : prev
     }
 
     public func setPopoverVisible(_ visible: Bool) {
         isPopoverVisible = visible
+        Task {
+            if visible {
+                await pollOnce()
+            }
+            await updatePollingSchedule()
+        }
+    }
+
+    public func setMainWindowVisible(_ visible: Bool) {
+        isMainWindowVisible = visible
         Task {
             if visible {
                 reloadSSHHosts()
@@ -552,10 +841,8 @@ public final class AppStore {
         diagnostics = result
 
         if initialLaunch && isFirstRunGuidedSetup {
-            shouldShowOnboardingSteps = false
-            if route == .onboarding || route == .dashboard {
-                openProjectForm(.create)
-            }
+            projectSelection = .createNew
+            ensureFormDraft(for: .create, forceReset: false)
         }
     }
 
@@ -648,8 +935,9 @@ public final class AppStore {
         }
         persistConfig()
         syncManagedSSHConfig(showErrorToast: true)
-        activeFormDraft = nil
-        route = .dashboard
+
+        projectSelection = .project(updated.id)
+        ensureFormDraft(for: .edit(updated.id), forceReset: true)
 
         if startImmediately {
             if isMutagenInstalled {
@@ -669,14 +957,20 @@ public final class AppStore {
     public func deleteProject(id: UUID) {
         guard let index = config.projects.firstIndex(where: { $0.id == id }) else { return }
         let removed = config.projects.remove(at: index)
-        if case .edit(id) = activeFormDraft?.mode {
-            activeFormDraft = nil
-        }
 
         credentialStore.deleteSecret(for: CredentialStore.secretKey(for: id))
         persistConfig()
         syncManagedSSHConfig(showErrorToast: false)
-        route = .dashboard
+
+        if config.projects.isEmpty {
+            activeFormDraft = nil
+            projectSelection = nil
+        } else {
+            let nextIndex = min(index, config.projects.count - 1)
+            let nextProject = config.projects[nextIndex]
+            projectSelection = .project(nextProject.id)
+            ensureFormDraft(for: .edit(nextProject.id), forceReset: true)
+        }
 
         Task {
             await coordinator.stopProject(removed, terminate: true)
@@ -722,6 +1016,19 @@ public final class AppStore {
             await coordinator.stopProject(project, terminate: terminate)
             await refreshLogs()
             await updatePollingSchedule()
+        }
+    }
+
+    public func stopAllActiveProjects() {
+        let active = config.projects.filter { runtimeState(for: $0.id).phase.isActive }
+        guard !active.isEmpty else { return }
+        Task {
+            for project in active {
+                await coordinator.stopProject(project, terminate: false)
+            }
+            await refreshLogs()
+            await updatePollingSchedule()
+            showToast("已暂停 \(active.count) 个同步项目")
         }
     }
 
@@ -787,13 +1094,12 @@ public final class AppStore {
         }
     }
 
-    public func openLogs() {
-        Task { await refreshLogs() }
-        route = .logs
-    }
-
     public func copyLocalPath(for project: SyncProject) {
         copyToPasteboard(project.local.previewPath, feedback: "已复制本地目录路径")
+    }
+
+    public func copyRemoteEndpoint(for project: SyncProject) {
+        copyToPasteboard(project.remote.displayEndpoint, feedback: "已复制远程目录地址")
     }
 
     public func copyToPasteboard(_ text: String, feedback: String = "已复制到剪贴板") {
@@ -813,13 +1119,281 @@ public final class AppStore {
     // MARK: - Logs
 
     public func refreshLogs() async {
-        logs = await logBuffer.recentEntries(limit: 150).reversed()
+        logs = await logBuffer.recentEntries(limit: 200).reversed()
     }
 
     public func clearLogs() {
         Task {
             await logBuffer.clear()
             await refreshLogs()
+        }
+    }
+
+    // MARK: - Software Updates
+
+    private func startPeriodicUpdateChecker() {
+        periodicUpdateCheckTask?.cancel()
+        periodicUpdateCheckTask = Task { [weak self] in
+            // Delay initial check slightly so launch diagnostics and Mutagen reconciliation settle first
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            if let self, self.config.globalSettings.autoCheckUpdates {
+                await self.performUpdateCheck(userInitiated: false, presentAlertResult: false)
+            }
+
+            // Re-check every 12 hours while MiniBeam stays resident in the menu bar
+            let twelveHoursNs: UInt64 = 12 * 3600 * 1_000_000_000
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: twelveHoursNs)
+                guard !Task.isCancelled, let self else { return }
+                if self.config.globalSettings.autoCheckUpdates {
+                    await self.performUpdateCheck(userInitiated: false, presentAlertResult: false)
+                }
+            }
+        }
+    }
+
+    public func checkForUpdates(userInitiated: Bool = true, presentAlertResult: Bool = false) {
+        Task {
+            await performUpdateCheck(userInitiated: userInitiated, presentAlertResult: presentAlertResult)
+        }
+    }
+
+    public func performUpdateCheck(userInitiated: Bool, presentAlertResult: Bool) async {
+        if updateState.isTransferringOrPreparing {
+            if presentAlertResult {
+                openSettingsInWorkspace()
+            }
+            return
+        }
+
+        if case .readyToInstall(let prepared) = updateState {
+            if FileManager.default.fileExists(atPath: prepared.extractedAppBundleURL.path) {
+                if presentAlertResult {
+                    onPresentUpdateAlert?(.updateAvailable(prepared.release))
+                }
+                return
+            } else {
+                preparedUpdate = nil
+            }
+        }
+
+        if updateState == .checking {
+            return
+        }
+
+        let previousAvailable: AppReleaseInfo?
+        if case .available(let existing) = updateState {
+            previousAvailable = existing
+        } else {
+            previousAvailable = nil
+        }
+
+        if userInitiated || previousAvailable == nil {
+            updateState = .checking
+        }
+
+        do {
+            let result = try await updateService.checkForUpdates(ignoreCache: userInitiated)
+            let now = Date()
+            lastUpdateCheckAt = now
+            await refreshLogs()
+
+            switch result {
+            case .upToDate:
+                cleanupPreparedUpdate()
+                updateState = .upToDate(checkedAt: now)
+                if userInitiated {
+                    if presentAlertResult {
+                        onPresentUpdateAlert?(.upToDate(currentVersion: currentAppVersion))
+                    } else {
+                        showToast("当前已是最新版本 (v\(currentAppVersion))")
+                    }
+                }
+
+            case .updateAvailable(let release):
+                if userInitiated, config.globalSettings.skippedUpdateVersion == release.versionString {
+                    var settings = config.globalSettings
+                    settings.skippedUpdateVersion = nil
+                    config.globalSettings = settings
+                    persistConfig()
+                }
+                updateState = .available(release)
+                if presentAlertResult {
+                    onPresentUpdateAlert?(.updateAvailable(release))
+                } else if userInitiated {
+                    showToast("发现新版本 \(release.displayVersion)")
+                }
+            }
+        } catch is CancellationError {
+            if let previousAvailable {
+                updateState = .available(previousAvailable)
+            } else {
+                updateState = .idle
+            }
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            await refreshLogs()
+            if userInitiated {
+                updateState = .failed(message: message, fallbackRelease: previousAvailable)
+                if presentAlertResult {
+                    onPresentUpdateAlert?(.checkFailed(message: message))
+                } else {
+                    showToast(message)
+                }
+            } else {
+                // Silent background check: never surface transient network or rate-limit errors
+                if let previousAvailable {
+                    updateState = .available(previousAvailable)
+                } else {
+                    updateState = .idle
+                }
+            }
+        }
+    }
+
+    public func startInAppUpdate(for release: AppReleaseInfo, autoInstallWhenReady: Bool = true) {
+        guard !updateState.isTransferringOrPreparing else { return }
+
+        guard release.canInstallInApp else {
+            openReleasePage(release)
+            return
+        }
+
+        // Validate target bundle writability up front before downloading the archive
+        do {
+            try AppUpdateService.validateInstallTarget(bundleURL: Bundle.main.bundleURL)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            updateState = .failed(message: message, fallbackRelease: release)
+            showToast(message)
+            return
+        }
+
+        updateDownloadTask?.cancel()
+        cleanupPreparedUpdate()
+        updateState = .downloading(release: release, receivedBytes: 0, expectedBytes: release.zipAsset?.size)
+
+        let service = updateService
+        updateDownloadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let prepared = try await service.prepareUpdate(for: release) { [weak self] step in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        switch step {
+                        case .downloading(let received, let expected):
+                            self.updateState = .downloading(
+                                release: release,
+                                receivedBytes: received,
+                                expectedBytes: expected
+                            )
+                        case .verifying:
+                            self.updateState = .verifying(release: release)
+                        case .extracting:
+                            self.updateState = .extracting(release: release)
+                        }
+                    }
+                }
+
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: prepared.stagingDirectory)
+                    return
+                }
+
+                self.preparedUpdate = prepared
+                self.updateState = .readyToInstall(prepared)
+                await self.refreshLogs()
+
+                if autoInstallWhenReady {
+                    self.installPreparedUpdateAndRelaunch()
+                } else {
+                    self.showToast("\(release.displayVersion) 下载完成，点击即可重启升级")
+                }
+            } catch is CancellationError {
+                self.updateState = .available(release)
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.updateState = .failed(message: message, fallbackRelease: release)
+                await self.refreshLogs()
+                self.showToast(message)
+            }
+        }
+    }
+
+    public func cancelUpdateDownload() {
+        let release = updateState.activeRelease
+        updateDownloadTask?.cancel()
+        updateDownloadTask = nil
+        cleanupPreparedUpdate()
+        if let release {
+            updateState = .available(release)
+        } else {
+            updateState = .idle
+        }
+    }
+
+    public func installPreparedUpdateAndRelaunch() {
+        let prepared: PreparedAppUpdate?
+        if case .readyToInstall(let p) = updateState {
+            prepared = p
+        } else {
+            prepared = preparedUpdate
+        }
+
+        guard let prepared else { return }
+
+        updateState = .installing(release: prepared.release)
+        do {
+            try AppUpdateService.launchDetachedInstaller(
+                prepared: prepared,
+                targetBundleURL: Bundle.main.bundleURL,
+                currentPID: ProcessInfo.processInfo.processIdentifier,
+                previousVersion: currentAppVersion
+            )
+            isTerminatingForUpdate = true
+            onRequestQuit?()
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            updateState = .failed(message: message, fallbackRelease: prepared.release)
+            showToast(message)
+        }
+    }
+
+    public func skipUpdateVersion(_ versionString: String) {
+        var settings = config.globalSettings
+        settings.skippedUpdateVersion = versionString
+        config.globalSettings = settings
+        persistConfig()
+        showToast("已忽略 v\(versionString) 的更新提醒")
+    }
+
+    public func setAutoCheckUpdates(_ enabled: Bool) {
+        guard config.globalSettings.autoCheckUpdates != enabled else { return }
+        var settings = config.globalSettings
+        settings.autoCheckUpdates = enabled
+        config.globalSettings = settings
+        persistConfig()
+        if enabled {
+            checkForUpdates(userInitiated: false, presentAlertResult: false)
+        }
+    }
+
+    public func openReleasePage(_ release: AppReleaseInfo? = nil) {
+        if let url = release?.htmlURL {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        Task {
+            let url = await updateService.releasesWebURL
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func cleanupPreparedUpdate() {
+        if let preparedUpdate {
+            try? FileManager.default.removeItem(at: preparedUpdate.stagingDirectory)
+            self.preparedUpdate = nil
         }
     }
 
@@ -830,6 +1404,11 @@ public final class AppStore {
     }
 
     public func performShutdown(terminateSessions: Bool) async {
+        periodicUpdateCheckTask?.cancel()
+        updateDownloadTask?.cancel()
+        if !isTerminatingForUpdate {
+            cleanupPreparedUpdate()
+        }
         await pollingScheduler?.stop()
         if terminateSessions {
             await coordinator.terminateAllManagedSessions(projects: config.projects)
@@ -853,7 +1432,7 @@ public final class AppStore {
 
     private func updatePollingSchedule() async {
         let mode = PollingMode.resolve(
-            popoverVisible: isPopoverVisible,
+            uiVisible: isAnySurfaceVisible,
             states: Array(runtimeStates.values)
         )
         await pollingScheduler?.updateMode(mode)

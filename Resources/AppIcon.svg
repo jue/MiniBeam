@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 160 160" fill="none">
+  <defs>
+    <linearGradient id="minibeam-bg" x1="0" y1="0" x2="160" y2="160" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="50%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="36" fill="url(#minibeam-bg)"/>
+  <path d="M 25.74 89.49 A 4.50 4.50 0 0 1 23.47 81.28 L 92.47 34.28 A 4.50 4.50 0 0 1 99.20 39.61 L 89.38 65.31 A 2.00 2.00 0 0 0 91.13 68.02 L 134.26 70.51 A 4.50 4.50 0 0 1 136.53 78.72 L 67.53 125.72 A 4.50 4.50 0 0 1 60.80 120.39 L 70.62 94.69 A 2.00 2.00 0 0 0 68.87 91.98 Z" fill="#FFFFFF"/>
+</svg>

@@ -2,9 +2,9 @@ import Foundation
 
 public enum PollingMode: Sendable, Equatable {
     case suspended
-    case fast       // 1.0s - popover visible & syncing/starting
-    case normal     // 2.0s - popover visible & watching
-    case background // 6.0s - popover hidden & active sessions
+    case fast       // 1.0s - UI visible & syncing/starting
+    case normal     // 2.0s - UI visible & watching
+    case background // 6.0s - UI hidden & active sessions
 
     public var intervalSeconds: TimeInterval? {
         switch self {
@@ -16,18 +16,25 @@ public enum PollingMode: Sendable, Equatable {
     }
 
     public static func resolve(
-        popoverVisible: Bool,
+        uiVisible: Bool,
         states: [ProjectRuntimeState]
     ) -> PollingMode {
         let hasActive = states.contains { $0.phase.isActive }
         guard hasActive else { return .suspended }
 
-        if !popoverVisible {
+        if !uiVisible {
             return .background
         }
 
         let hasSyncing = states.contains { $0.phase.isSyncingLike }
         return hasSyncing ? .fast : .normal
+    }
+
+    public static func resolve(
+        popoverVisible: Bool,
+        states: [ProjectRuntimeState]
+    ) -> PollingMode {
+        resolve(uiVisible: popoverVisible, states: states)
     }
 }
 

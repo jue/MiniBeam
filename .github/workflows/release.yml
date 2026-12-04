@@ -53,6 +53,7 @@ jobs:
           MINIBEAM_FORCE_DOWNLOAD_MUTAGEN: "1"
           MINIBEAM_VERSION: ${{ steps.meta.outputs.version }}
           MINIBEAM_BUILD_NUMBER: ${{ github.run_number }}
+          MINIBEAM_UPDATE_REPO: ${{ github.repository }}
         run: ./scripts/package.sh "${{ steps.meta.outputs.version }}"
 
       - name: Upload release artifacts to Actions
@@ -74,8 +75,9 @@ jobs:
           ## MiniBeam ${TAG_NAME} (macOS Apple Silicon / arm64)
 
           ### 下载产物
-          - **\`${BASENAME}.dmg\`**：推荐，双击挂载后将 \`MiniBeam.app\` 拖入 \`Applications\` 即可使用。
-          - **\`${BASENAME}.zip\`**：便携压缩包，解压后直接运行 \`MiniBeam.app\`。
+          - **已安装旧版本用户**：可直接在 MiniBeam 菜单栏或「全局设置 → 版本与软件更新」中点击**一键下载并升级**（自动完成 SHA-256 校验与原地重启升级）。
+          - **\`${BASENAME}.dmg\`**：首次安装推荐，双击挂载后将 \`MiniBeam.app\` 拖入 \`Applications\` 即可使用。
+          - **\`${BASENAME}.zip\`**：便携压缩包 / 应用内自动升级包，解压后直接运行 \`MiniBeam.app\`。
           - **\`SHA256SUMS.txt\`**：安装包 SHA-256 校验值。
 
           ### 系统要求与首次启动说明

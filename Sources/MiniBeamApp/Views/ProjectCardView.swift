@@ -8,32 +8,32 @@ struct ProjectCardView: View {
     let onOpenWeChat: () -> Void
     let onFlush: () -> Void
     let onOpenFolder: () -> Void
-    let onCopyLocalPath: () -> Void
-    let onEdit: () -> Void
+    let onConfigureInWorkspace: () -> Void
     let onRetry: () -> Void
-    let onOpenLogs: () -> Void
+    let onDiagnoseInWorkspace: () -> Void
 
     @State private var isCardHovered = false
-    @State private var isLocalPathHovered = false
-    @State private var isCopyHovered = false
     @State private var isWeChatHovered = false
 
+    private var cardTooltip: String {
+        "\(project.name) (\(project.framework.displayName))\n远程：\(project.remote.displayEndpoint)\n本地：\(project.local.previewPath)"
+    }
+
     var body: some View {
-        MiniBeamCard(padding: 12, borderColor: effectiveBorderColor) {
-            VStack(alignment: .leading, spacing: 9) {
+        MiniBeamCard(padding: 10, surface: .popover, borderColor: effectiveBorderColor) {
+            VStack(alignment: .leading, spacing: 7) {
                 headerRow
-                endpointsBox
+                actionRow
                 if case .error(let err) = runtime.phase {
-                    errorBanner(err)
+                    compactErrorRow(err)
                 }
-                actionBar
             }
         }
         .shadow(
-            color: Color.black.opacity(isCardHovered ? 0.06 : 0),
-            radius: isCardHovered ? 6 : 0,
+            color: Color.black.opacity(isCardHovered ? 0.05 : 0),
+            radius: isCardHovered ? 4 : 0,
             x: 0,
-            y: isCardHovered ? 2 : 0
+            y: isCardHovered ? 1.5 : 0
         )
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) {
@@ -42,229 +42,82 @@ struct ProjectCardView: View {
         }
     }
 
-    // MARK: - Row 1: Title, framework badge, status pill, switch
+    // MARK: - Row 1: Framework Dot + Project Name + Status Badge + Switch
 
     private var headerRow: some View {
         let accent = frameworkAccentColor(project.framework)
 
         return HStack(alignment: .center, spacing: 6) {
+            Circle()
+                .fill(accent)
+                .frame(width: 6.5, height: 6.5)
+                .instantTooltip("框架：\(project.framework.displayName)")
+
             Text(project.name)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
-                .help(project.name)
-
-            Text(project.framework.displayName)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(accent)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(accent.opacity(0.12), in: Capsule())
-                .fixedSize()
+                .instantTooltip(cardTooltip)
 
             Spacer(minLength: 4)
 
-            statusBadge
+            SyncStatusBadge(phase: runtime.phase, compact: true)
                 .fixedSize()
 
             Toggle("", isOn: Binding(
                 get: { runtime.phase.isActive },
-                set: { _ in onToggle() }
+                set: { _ in
+                    FloatingTooltipController.shared.hideImmediately()
+                    onToggle()
+                }
             ))
             .toggleStyle(.switch)
             .controlSize(.mini)
             .labelsHidden()
+            .focusEffectDisabled()
             .disabled(isTransitioning)
-            .help(runtime.phase.isActive ? "暂停同步" : "启动实时同步")
+            .instantTooltip(runtime.phase.isActive ? "暂停实时同步" : "启动实时同步")
         }
     }
 
-    // MARK: - Row 2: Endpoints (Remote + Local Path)
+    // MARK: - Row 2: Quick Actions & Sync Time
 
-    private var endpointsBox: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            // Remote endpoint
-            HStack(spacing: 6) {
-                Image(systemName: "server.rack")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 13, alignment: .center)
-
-                Text(project.remote.displayEndpoint)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(project.remote.displayEndpoint)
-
-                if let authIcon = authModeIcon {
-                    Image(systemName: authIcon.symbol)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                        .help(authIcon.tooltip)
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            // Local path + copy + right-aligned stage detail or relative sync time
-            HStack(spacing: 5) {
-                Button(action: onOpenFolder) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(isLocalPathHovered ? Color.accentColor : .secondary)
-                            .frame(width: 13, alignment: .center)
-
-                        Text(project.local.previewPath)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(isLocalPathHovered ? .primary : .secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        isLocalPathHovered = hovering
-                    }
-                }
-                .help("在 Finder 中打开 \(project.local.previewPath)")
-
-                Button(action: onCopyLocalPath) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(isCopyHovered ? .primary : .tertiary)
-                        .frame(width: 18, height: 18)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(isCopyHovered ? Color.primary.opacity(0.08) : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .opacity(isCardHovered || isCopyHovered ? 1 : 0.45)
-                .onHover { hovering in
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        isCopyHovered = hovering
-                    }
-                }
-                .help("复制本地目录路径")
-
-                Spacer(minLength: 4)
-
-                if let detail = runtime.phase.detailLabel, !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.blue)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                } else if let syncedAt = runtime.lastSyncedAt {
-                    Text(relativeTimeString(from: syncedAt))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize()
-                }
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
-                .fill(MiniBeamTheme.surfaceFill)
-                .overlay(
-                    RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
-                        .strokeBorder(MiniBeamTheme.subtleBorder.opacity(0.8), lineWidth: 1)
-                )
-        )
-    }
-
-    // MARK: - Error Banner
-
-    private func errorBanner(_ err: MiniBeamError) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.red)
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(err.errorDescription ?? "同步异常")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if let suggestion = err.recoverySuggestion, !suggestion.isEmpty {
-                        Text(suggestion)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-
-            HStack(spacing: 6) {
-                Spacer()
-
-                Button("查看日志", action: onOpenLogs)
-                    .font(.system(size: 11, weight: .medium))
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-
-                Button("重试同步", action: onRetry)
-                    .font(.system(size: 11, weight: .medium))
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.mini)
-            }
-        }
-        .padding(9)
-        .background(
-            RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
-                .fill(Color.red.opacity(0.07))
-                .overlay(
-                    RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.22), lineWidth: 1)
-                )
-        )
-    }
-
-    // MARK: - Row 3: Action Bar
-
-    private var actionBar: some View {
-        HStack(spacing: 6) {
-            Button(action: onOpenWeChat) {
-                HStack(spacing: 5) {
+    private var actionRow: some View {
+        HStack(spacing: 5) {
+            Button {
+                FloatingTooltipController.shared.hideImmediately()
+                onOpenWeChat()
+            } label: {
+                HStack(spacing: 4) {
                     if runtime.isOpeningDevTools {
                         ProgressView()
                             .controlSize(.mini)
-                            .scaleEffect(0.72)
-                            .frame(width: 11, height: 11)
+                            .scaleEffect(0.68)
+                            .frame(width: 10, height: 10)
                     } else {
                         Image(systemName: "play.rectangle.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 9.5, weight: .semibold))
                     }
-                    Text("打开微信工具")
-                        .font(.system(size: 11.5, weight: .medium))
+                    Text("微信预览")
+                        .font(.system(size: 11, weight: .medium))
                 }
                 .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.accentColor.opacity(isWeChatHovered ? 0.18 : 0.12))
+                        .fill(Color.accentColor.opacity(isWeChatHovered ? 0.18 : 0.11))
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 1)
+                                .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 1)
                         )
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled()
             .disabled(runtime.isOpeningDevTools)
             .opacity(runtime.isOpeningDevTools ? 0.65 : 1)
             .onHover { hovering in
@@ -272,65 +125,102 @@ struct ProjectCardView: View {
                     isWeChatHovered = hovering
                 }
             }
-            .help("在微信开发者工具中打开本地同步目录")
+            .instantTooltip("在微信开发者工具中打开 \(project.local.previewPath)")
 
-            Button(action: onFlush) {
-                HStack(spacing: 4) {
-                    if runtime.isFlushing {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.72)
-                            .frame(width: 11, height: 11)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 10.5))
-                    }
-                    Text("立即同步")
-                        .font(.system(size: 11.5))
+            HoverIconButton(
+                systemName: runtime.isFlushing ? "hourglass" : "arrow.triangle.2.circlepath",
+                help: runtime.phase.isActive ? "立即强制同步一次" : "启动同步后可强制刷新",
+                tint: runtime.phase.isActive ? .secondary : .secondary.opacity(0.4),
+                size: 11,
+                frameSize: 23
+            ) {
+                if runtime.phase.isActive && !runtime.isFlushing {
+                    onFlush()
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(!runtime.phase.isActive || runtime.isFlushing)
-            .help("立即强制刷新同步一次")
+
+            HoverIconButton(
+                systemName: "folder",
+                help: "在 Finder 中打开本地目录",
+                size: 11,
+                frameSize: 23,
+                action: onOpenFolder
+            )
+
+            HoverIconButton(
+                systemName: "slider.horizontal.3",
+                help: "编辑项目配置",
+                size: 11,
+                frameSize: 23,
+                action: onConfigureInWorkspace
+            )
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 2) {
-                HoverIconButton(
-                    systemName: "folder",
-                    help: "在 Finder 中打开本地目录",
-                    size: 11.5,
-                    frameSize: 25,
-                    action: onOpenFolder
-                )
-
-                HoverIconButton(
-                    systemName: "slider.horizontal.3",
-                    help: "编辑项目配置",
-                    size: 11.5,
-                    frameSize: 25,
-                    action: onEdit
-                )
+            if let detail = runtime.phase.detailLabel, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.blue)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else if let syncedAt = runtime.lastSyncedAt {
+                Text(relativeSyncTimeText(from: syncedAt))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+                    .instantTooltip("远程：\(project.remote.displayEndpoint)")
+            } else {
+                Text(project.remote.bareHostName)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .instantTooltip("远程：\(project.remote.displayEndpoint)")
             }
         }
+    }
+
+    // MARK: - Compact Error Strip
+
+    private func compactErrorRow(_ err: MiniBeamError) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.red)
+
+            Text(err.errorDescription ?? "同步异常")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.red)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(err.errorDescription ?? "同步异常")
+
+            Spacer(minLength: 4)
+
+            Button("详情", action: onDiagnoseInWorkspace)
+                .font(.system(size: 10.5))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+            Button("重试", action: onRetry)
+                .font(.system(size: 10.5, weight: .medium))
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.red.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.red.opacity(0.2), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Helpers
-
-    private var authModeIcon: (symbol: String, tooltip: String)? {
-        switch project.remote.authMode {
-        case .sshConfig:
-            return nil
-        case .privateKey:
-            if let keyPath = project.remote.trimmedIdentityFilePath {
-                return ("key.fill", "认证方式：密钥文件 (\(keyPath))")
-            }
-            return ("key.fill", "认证方式：密钥文件")
-        case .password:
-            return ("lock.fill", "认证方式：密码登录")
-        }
-    }
 
     private var isTransitioning: Bool {
         switch runtime.phase {
@@ -344,52 +234,13 @@ struct ProjectCardView: View {
     private var effectiveBorderColor: Color {
         switch runtime.phase {
         case .error:
-            return Color.red.opacity(isCardHovered ? 0.45 : 0.34)
+            return Color.red.opacity(isCardHovered ? 0.45 : 0.32)
         case .watching:
-            return Color.green.opacity(isCardHovered ? 0.38 : 0.26)
+            return Color.green.opacity(isCardHovered ? 0.36 : 0.24)
         case .syncing, .starting, .prechecking:
-            return Color.blue.opacity(isCardHovered ? 0.42 : 0.30)
+            return Color.blue.opacity(isCardHovered ? 0.40 : 0.28)
         default:
             return isCardHovered ? Color.primary.opacity(0.14) : MiniBeamTheme.subtleBorder
         }
-    }
-
-    private var statusBadge: some View {
-        HStack(spacing: 4) {
-            if runtime.phase.isSyncingLike {
-                ProgressView()
-                    .controlSize(.mini)
-                    .scaleEffect(0.62)
-                    .frame(width: 9, height: 9)
-            } else {
-                Circle()
-                    .fill(badgeColor)
-                    .frame(width: 5.5, height: 5.5)
-            }
-            Text(runtime.phase.shortLabel)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(badgeColor)
-        }
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 2.5)
-        .background(badgeColor.opacity(0.12), in: Capsule())
-    }
-
-    private var badgeColor: Color {
-        switch runtime.phase {
-        case .idle: return .secondary
-        case .watching: return .green
-        case .prechecking, .starting, .syncing, .stopping: return .blue
-        case .error: return .red
-        }
-    }
-
-    private func relativeTimeString(from date: Date) -> String {
-        let delta = Int(Date().timeIntervalSince(date))
-        if delta < 5 { return "刚刚同步" }
-        if delta < 60 { return "\(delta)秒前" }
-        if delta < 3600 { return "\(delta / 60)分钟前" }
-        if delta < 86400 { return "\(delta / 3600)小时前" }
-        return "\(delta / 86400)天前"
     }
 }
