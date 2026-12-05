@@ -3,7 +3,7 @@ title: 常见问题与故障排查
 description: 快速定位并解决首次启动提示、SSH 认证失败、远程目录缺失与微信开发者工具端口错误。
 ---
 
-以下整理了使用 MiniBeam 过程中最常见的问题与对应解决方案。如仍无法定位，建议打开主面板底部的 **运行日志抽屉** 查看最近 200 条命令输出。
+以下整理了使用 MiniBeam 过程中最常见的问题与对应解决方案。如仍无法定位，建议打开桌面控制台窗口的 **运行日志** 页面（或点击菜单栏面板底部的终端图标）查看最近 200 条命令输出。
 
 ## 安装与启动
 
@@ -79,4 +79,4 @@ MiniBeam 同步的是编译输出目录（例如 Taro 的 `dist` 或 Uni-app 的
 
 ### 提示“未找到微信开发者工具 CLI”
 
-请确认本机已安装微信开发者工具。如果安装位置不是默认的 `/Applications/wechatwebdevtools.app`，请打开 MiniBeam **设置**，重新指定 `.app` 路径或 `Contents/MacOS/cli` 路径。
+请确认本机已安装微信开发者工具。如果安装位置不是默认的 `/Applications/wechatwebdevtools.app`，请打开 MiniBeam 桌面控制台的 **全局设置**，重新指定 `.app` 路径或 `Contents/MacOS/cli` 路径。

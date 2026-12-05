@@ -1,23 +1,46 @@
-/* MiniBeam Starlight theme — cyan-to-mint beam palette matching AppIcon.png */
+/* MiniBeam Starlight theme — dark mode aligned with nipao.com warm charcoal palette
+   (#181917 paper, #20211d panel, #22231f surface, #2b2d26 soft, #363831 line, #eeece3 ink)
+   harmonized with MiniBeam's cyan-to-emerald brand icon */
 
-:root {
+:root,
+:root[data-theme='dark'] {
   --sl-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', sans-serif;
   --sl-font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Dark mode (default in Starlight) */
-  --sl-color-accent-low: #0a2a38;
-  --sl-color-accent: #22d3ee;
-  --sl-color-accent-high: #a5f3fc;
+  /* Brand accent harmonized with warm dark surface & MiniBeam icon (#06B6D4 -> #10B981) */
+  --sl-color-accent-low: #172b27;
+  --sl-color-accent: #2dd4bf;
+  --sl-color-accent-high: #7ef3e2;
 
-  --sl-color-white: #f8fafc;
-  --sl-color-gray-1: #e2e8f0;
-  --sl-color-gray-2: #cbd5e1;
-  --sl-color-gray-3: #94a3b8;
-  --sl-color-gray-4: #475569;
-  --sl-color-gray-5: #1e293b;
-  --sl-color-gray-6: #0f172a;
-  --sl-color-black: #080d17;
+  /* Exact nipao.com warm dark scale (zero blue-navy cast) */
+  --sl-color-white: #eeece3;
+  --sl-color-gray-1: #e2dfd4;
+  --sl-color-gray-2: #aaa89d;
+  --sl-color-gray-3: #a09b8e;
+  --sl-color-gray-4: #484a41;
+  --sl-color-gray-5: #363831;
+  --sl-color-gray-6: #20211d;
+  --sl-color-black: #181917;
+
+  /* Semantic Starlight surface, text & border overrides */
+  --sl-color-text: #d6d4c8;
+  --sl-color-text-accent: #2dd4bf;
+  --sl-color-text-invert: #181917;
+  --sl-color-bg: #181917;
+  --sl-color-bg-nav: #20211d;
+  --sl-color-bg-sidebar: #20211d;
+  --sl-color-bg-inline-code: #2b2d26;
+  --sl-color-hairline: #363831;
+  --sl-color-hairline-light: #363831;
+  --sl-color-hairline-shade: #363831;
+  --sl-color-backdrop-overlay: rgba(16, 17, 15, 0.72);
+
+  /* Shared tokens consumed by ThemeToggle */
+  --bg: #181917;
+  --bg-soft: #2b2d26;
+  --text-muted: #aaa89d;
+  --accent: #2dd4bf;
 }
 
 :root[data-theme='light'] {
@@ -32,17 +55,100 @@
   --sl-color-gray-4: #94a3b8;
   --sl-color-gray-5: #e2e8f0;
   --sl-color-gray-6: #f8fafc;
+  --sl-color-gray-7: #fcfcfd;
   --sl-color-black: #ffffff;
+
+  --sl-color-text: var(--sl-color-gray-2);
+  --sl-color-text-accent: var(--sl-color-accent);
+  --sl-color-text-invert: var(--sl-color-black);
+  --sl-color-bg: var(--sl-color-black);
+  --sl-color-bg-nav: var(--sl-color-gray-6);
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-bg-inline-code: #f1f5f9;
+  --sl-color-hairline: var(--sl-color-gray-5);
+  --sl-color-hairline-light: var(--sl-color-gray-5);
+  --sl-color-hairline-shade: var(--sl-color-gray-5);
+  --sl-color-backdrop-overlay: rgba(15, 23, 42, 0.5);
+
+  /* Shared tokens consumed by ThemeToggle */
+  --bg: #ffffff;
+  --bg-soft: #f1f5f9;
+  --text-muted: #475569;
+  --accent: #0284c7;
 }
 
 .site-title {
   gap: 0.55rem;
   font-weight: 700;
   letter-spacing: -0.02em;
+  color: var(--sl-color-white);
 }
 
 .site-title img {
+  display: block;
+}
+
+/* Refined nipao.com-style tinted active pill in dark sidebar */
+:root[data-theme='dark'] #starlight__sidebar [aria-current='page'],
+:root[data-theme='dark'] #starlight__sidebar [aria-current='page']:hover,
+:root[data-theme='dark'] #starlight__sidebar [aria-current='page']:focus {
+  background-color: rgba(45, 212, 191, 0.14);
+  color: #5eead4;
   border-radius: 6px;
+}
+
+/* Expressive Code blocks: warm nipao panel & surface colors in dark mode */
+.expressive-code {
+  --ec-brdRad: 10px;
+}
+
+:root[data-theme='dark'] .expressive-code,
+:root:not([data-theme='light']) .expressive-code[data-theme='dark'] {
+  --ec-codeBg: #20211d;
+  --ec-codeFg: #eeece3;
+  --ec-brdCol: #363831;
+  --ec-gtrFg: #858379;
+  --ec-gtrBrdCol: rgba(72, 74, 65, 0.5);
+  --ec-codeSelBg: rgba(45, 212, 191, 0.2);
+  --ec-focusBrd: #2dd4bf;
+  --ec-frm-edBg: #20211d;
+  --ec-frm-edActTabBg: #20211d;
+  --ec-frm-edTabBarBg: #1c1d19;
+  --ec-frm-edTabBarBrdCol: #363831;
+  --ec-frm-edTabBarBrdBtmCol: #363831;
+  --ec-frm-trmBg: #20211d;
+  --ec-frm-trmTtbBg: #1c1d19;
+  --ec-frm-trmTtbBrdBtmCol: #363831;
+  --ec-frm-trmTtbDotsFg: #5c5e53;
+}
+
+/* Asides / callouts: warm dark surfaces without cold indigo/purple slabs */
+.starlight-aside {
+  border-radius: 10px;
+}
+
+:root[data-theme='dark'] .starlight-aside--note {
+  --sl-color-asides-text-accent: #5eead4;
+  --sl-color-asides-border: #2dd4bf;
+  background-color: #202825;
+}
+
+:root[data-theme='dark'] .starlight-aside--tip {
+  --sl-color-asides-text-accent: #6ee7b7;
+  --sl-color-asides-border: #10b981;
+  background-color: #1f2822;
+}
+
+:root[data-theme='dark'] .starlight-aside--caution {
+  --sl-color-asides-text-accent: #fcd34d;
+  --sl-color-asides-border: #f59e0b;
+  background-color: #29251c;
+}
+
+:root[data-theme='dark'] .starlight-aside--danger {
+  --sl-color-asides-text-accent: #fca5a5;
+  --sl-color-asides-border: #ef4444;
+  background-color: #2a1f1e;
 }
 
 .sl-markdown-content pre {

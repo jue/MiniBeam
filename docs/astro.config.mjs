@@ -12,7 +12,7 @@ export default defineConfig({
     starlight({
       title: 'MiniBeam 微束',
       description:
-        'MiniBeam（微束）是一款 macOS 原生菜单栏应用，为远程 Linux / 云开发机上的微信小程序提供一键单向镜像同步与微信开发者工具自动预览。',
+        'MiniBeam（微束）是一款原生 macOS 开发工具，采用轻量菜单栏快捷面板 + 独立桌面控制台弹窗设计，为远程 Linux / 云开发机上的微信小程序提供一键单向镜像同步与微信开发者工具自动预览。',
       defaultLocale: 'root',
       locales: {
         root: {
@@ -21,10 +21,10 @@ export default defineConfig({
         },
       },
       logo: {
-        src: './public/app-icon.png',
+        src: './public/app-icon.svg',
         alt: 'MiniBeam',
       },
-      favicon: '/app-icon.png',
+      favicon: '/app-icon.svg',
       social: [
         {
           icon: 'github',
@@ -55,7 +55,7 @@ export default defineConfig({
             { label: '项目配置与框架预设', slug: 'manual/projects' },
             { label: 'SSH 连接与认证方式', slug: 'manual/ssh-auth' },
             { label: '微信开发者工具联动', slug: 'manual/wechat-devtools' },
-            { label: '菜单栏状态与全局设置', slug: 'manual/menubar-and-settings' },
+            { label: '菜单栏面板与桌面控制台', slug: 'manual/menubar-and-settings' },
           ],
         },
         {

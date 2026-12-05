@@ -15,6 +15,13 @@
     const dark = saved === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.classList.toggle('dark', dark);
+    let meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute('content', dark ? '#181917' : '#ffffff');
     return {
       updatePickers() {
         const isDark = document.documentElement.dataset.theme === 'dark';
