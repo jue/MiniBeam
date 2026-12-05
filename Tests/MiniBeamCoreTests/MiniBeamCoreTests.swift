@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MiniBeamCore
 import os
@@ -1931,5 +1932,310 @@ struct PollingModeTests {
         // Background (6.0s) when both popover and main window are closed while sessions are active
         #expect(PollingMode.resolve(uiVisible: false, states: [watchingState]) == .background)
         #expect(PollingMode.resolve(uiVisible: false, states: [syncingState]) == .background)
+    }
+}
+
+// MARK: - Port Forwarding & Tunnel Tests
+
+@Suite("Port Forwarding & Tunnel Tests")
+struct PortForwardingTests {
+    @Test("Backward-compatibly decodes legacy PortForwardRule JSON and round-trips extended fields")
+    func decodesLegacyAndExtendedPortForwardRules() throws {
+        let legacyJSON = """
+        {
+          "id": "22222222-2222-2222-2222-222222222222",
+          "localPort": 3000,
+          "remotePort": 8080,
+          "enabled": true
+        }
+        """
+        let decoder = JSONDecoder()
+        let legacyRule = try decoder.decode(PortForwardRule.self, from: Data(legacyJSON.utf8))
+        #expect(legacyRule.localPort == 3000)
+        #expect(legacyRule.remotePort == 8080)
+        #expect(legacyRule.enabled == true)
+        #expect(legacyRule.label == "")
+        #expect(legacyRule.effectiveRemoteHost == "127.0.0.1")
+        #expect(legacyRule.effectiveLocalBindAddress == "127.0.0.1")
+        #expect(legacyRule.allowsLANAccess == false)
+        #expect(legacyRule.autoOpenInBrowser == false)
+        #expect(legacyRule.localMutagenSourceEndpoint == "tcp:127.0.0.1:3000")
+        #expect(legacyRule.mappingSummary == "localhost:3000 ← :8080")
+        #expect(legacyRule.looksLikeHTTPPort == true)
+
+        var lanRule = PortForwardRule(
+            localPort: 5173,
+            remotePort: 5173,
+            enabled: true,
+            label: "H5 预览",
+            remoteHost: "172.17.0.2",
+            localBindAddress: "0.0.0.0",
+            autoOpenInBrowser: true
+        )
+        #expect(lanRule.allowsLANAccess == true)
+        #expect(lanRule.localMutagenSourceEndpoint == "tcp:0.0.0.0:5173")
+        #expect(lanRule.mappingSummary == "localhost:5173 ← 172.17.0.2:5173")
+        #expect(lanRule.compactBadgeTitle == "H5 预览 :5173")
+        #expect(lanRule.lanAccessString(lanIP: "192.168.1.88") == "http://192.168.1.88:5173")
+
+        let encoded = try JSONEncoder().encode(lanRule)
+        let roundTripped = try decoder.decode(PortForwardRule.self, from: encoded)
+        #expect(roundTripped == lanRule)
+
+        lanRule.allowsLANAccess = false
+        #expect(lanRule.effectiveLocalBindAddress == "127.0.0.1")
+
+        let mysqlRule = PortForwardRule(localPort: 3306, remotePort: 3306)
+        #expect(mysqlRule.looksLikeHTTPPort == false)
+        #expect(mysqlRule.localAccessString == "127.0.0.1:3306")
+    }
+
+    @Test("Formats Mutagen forward endpoints and computes distinct forwardSignatures")
+    func formatsForwardEndpointsAndSignatures() {
+        let projectID = UUID(uuidString: "abcdef12-3456-7890-abcd-ef1234567890")!
+
+        let standardRemote = RemoteConfig(host: "root@10.0.0.5", port: 2222, distPath: "")
+        #expect(standardRemote.displayEndpoint == "root@10.0.0.5:2222")
+        #expect(
+            standardRemote.mutagenForwardEndpoint(for: projectID, remoteTargetHost: "127.0.0.1", remotePort: 8080)
+                == "root@10.0.0.5:2222:tcp:127.0.0.1:8080"
+        )
+        #expect(
+            standardRemote.mutagenForwardEndpoint(for: projectID, remoteTargetHost: "::1", remotePort: 8080)
+                == "root@10.0.0.5:2222:tcp:[::1]:8080"
+        )
+
+        let managedRemote = RemoteConfig(
+            host: "10.0.0.5",
+            username: "ubuntu",
+            port: 2222,
+            authMode: .password,
+            distPath: ""
+        )
+        #expect(
+            managedRemote.mutagenForwardEndpoint(for: projectID, remoteTargetHost: "127.0.0.1", remotePort: 3000)
+                == "minibeam-host-abcdef12:tcp:127.0.0.1:3000"
+        )
+
+        let project = SyncProject(
+            id: projectID,
+            name: "API Tunnel",
+            framework: .portOnly,
+            remote: standardRemote
+        )
+        let ruleA = PortForwardRule(localPort: 8080, remotePort: 8080)
+        let ruleB = PortForwardRule(id: ruleA.id, localPort: 8081, remotePort: 8080)
+        let ruleLAN = PortForwardRule(id: ruleA.id, localPort: 8080, remotePort: 8080, localBindAddress: "0.0.0.0")
+
+        #expect(project.forwardSignature(for: ruleA) != project.forwardSignature(for: ruleB))
+        #expect(project.forwardSignature(for: ruleA) != project.forwardSignature(for: ruleLAN))
+    }
+
+    @Test("Parses pasted port forward specs from plain ports, pairs, URLs, and ssh -L commands")
+    func parsesPortForwardSpecs() {
+        #expect(
+            SSHInputParser.parsePortForwardSpec("8080")
+                == ParsedPortForwardSpec(localPort: 8080, remoteHost: nil, remotePort: 8080)
+        )
+        #expect(
+            SSHInputParser.parsePortForwardSpec(":5173")
+                == ParsedPortForwardSpec(localPort: 5173, remoteHost: nil, remotePort: 5173)
+        )
+        #expect(
+            SSHInputParser.parsePortForwardSpec("3000:8080")
+                == ParsedPortForwardSpec(localPort: 3000, remoteHost: nil, remotePort: 8080)
+        )
+        #expect(
+            SSHInputParser.parsePortForwardSpec("3000:172.18.0.3:8080")
+                == ParsedPortForwardSpec(localPort: 3000, remoteHost: "172.18.0.3", remotePort: 8080)
+        )
+        #expect(
+            SSHInputParser.parsePortForwardSpec("0.0.0.0:3000:127.0.0.1:8080")
+                == ParsedPortForwardSpec(localPort: 3000, remoteHost: nil, remotePort: 8080, allowLAN: true)
+        )
+        #expect(
+            SSHInputParser.parsePortForwardSpec("http://localhost:10086/#/pages/index")
+                == ParsedPortForwardSpec(localPort: 10086, remoteHost: nil, remotePort: 10086)
+        )
+
+        let sshSpecs = SSHInputParser.parsePortForwardSpecs(
+            "$ ssh -N -L 3000:localhost:8080 -L 0.0.0.0:5173:10.0.0.9:5173 root@192.168.1.20"
+        )
+        #expect(sshSpecs == [
+            ParsedPortForwardSpec(localPort: 3000, remoteHost: nil, remotePort: 8080),
+            ParsedPortForwardSpec(localPort: 5173, remoteHost: "10.0.0.9", remotePort: 5173, allowLAN: true),
+        ])
+    }
+
+    @Test("Parses Mutagen forward list JSON and classifies local port conflict errors")
+    func parsesMutagenForwardSessionsAndErrors() throws {
+        let json = """
+        [
+          {
+            "identifier": "fwrd_123",
+            "name": "minibeam-fwd-abcdef12-11223344",
+            "status": "forwarding",
+            "paused": false,
+            "labels": { "minibeam-sig": "aabbccdd" },
+            "source": { "endpoint": "tcp:127.0.0.1:8080", "connected": true },
+            "destination": { "endpoint": "dev:tcp:127.0.0.1:8080", "connected": true },
+            "openConnections": 2,
+            "totalConnections": 15
+          },
+          {
+            "Identifier": "fwrd_456",
+            "Name": "minibeam-fwd-abcdef12-55667788",
+            "Status": "connecting-source",
+            "Paused": false,
+            "LastError": "unable to create listener: listen tcp 127.0.0.1:3000: bind: address already in use"
+          }
+        ]
+        """
+
+        let parsed = try MutagenService.parseForwardSessionsJSON(json)
+        #expect(parsed.count == 2)
+        #expect(parsed[0].toTunnelPhase(localPort: 8080) == .forwarding)
+        #expect(parsed[0].openConnections == 2)
+        #expect(parsed[0].totalConnections == 15)
+
+        if case .error(.localPortInUse(let port, _)) = parsed[1].toTunnelPhase(localPort: 3000) {
+            #expect(port == 3000)
+        } else {
+            Issue.record("Expected localPortInUse error phase for conflicting listener")
+        }
+    }
+
+    @Test("Detects occupied local TCP ports accurately via PortAvailabilityChecker")
+    func detectsOccupiedLocalTCPPort() throws {
+        let listenFD = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        #expect(listenFD >= 0)
+        defer { Darwin.close(listenFD) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0 // OS-assigned ephemeral port
+        _ = "127.0.0.1".withCString { inet_pton(AF_INET, $0, &addr.sin_addr) }
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #expect(bindRes == 0)
+        #expect(Darwin.listen(listenFD, 4) == 0)
+
+        var boundAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(listenFD, $0, &addrLen)
+            }
+        }
+        let assignedPort = Int(UInt16(bigEndian: boundAddr.sin_port))
+        #expect(assignedPort > 0)
+
+        let occupiedResult = PortAvailabilityChecker.checkLocalTCPPort(assignedPort)
+        #expect(occupiedResult.isAvailable == false)
+    }
+
+    @Test("Isolates port conflict errors from file sync and supports pure portOnly projects")
+    func coordinatorManagesPortOnlyAndHybridTunnels() async throws {
+        let ruleOK = PortForwardRule(
+            localPort: 18080,
+            remotePort: 8080,
+            enabled: true,
+            label: "API",
+            autoOpenInBrowser: true
+        )
+        let ruleConflict = PortForwardRule(
+            localPort: 13000,
+            remotePort: 3000,
+            enabled: true,
+            label: "Busy"
+        )
+
+        let portOnlyProject = SyncProject(
+            name: "Backend Tunnels",
+            framework: .portOnly,
+            remote: RemoteConfig(host: "dev-box", distPath: ""),
+            local: LocalConfig(previewPath: ""),
+            portForwards: [ruleOK, ruleConflict]
+        )
+
+        let okSessionName = portOnlyProject.mutagenForwardSessionName(for: ruleOK.id)
+        let okSignature = portOnlyProject.forwardSignature(for: ruleOK)
+        let forwardCreated = OSAllocatedUnfairLock(initialState: false)
+        let openedURLs = OSAllocatedUnfairLock(initialState: [URL]())
+
+        let runner = MockProcessRunner { executable, arguments in
+            if executable == "ssh" {
+                // Verify portOnly precheck runs `exit 0` rather than `test -d`
+                #expect(arguments.last == "exit 0")
+                return ProcessResult(executable: "/usr/bin/ssh", arguments: arguments, exitCode: 0, stdout: "", stderr: "")
+            }
+            if executable == "mutagen" {
+                if arguments == ["daemon", "start"] {
+                    return ProcessResult(executable: "mutagen", arguments: arguments, exitCode: 0, stdout: "", stderr: "")
+                }
+                if arguments.starts(with: ["sync", "list"]) {
+                    return ProcessResult(executable: "mutagen", arguments: arguments, exitCode: 0, stdout: "[]", stderr: "")
+                }
+                if arguments.starts(with: ["forward", "list"]) {
+                    let isCreated = forwardCreated.withLock { $0 }
+                    let stdout = isCreated
+                        ? """
+                        [{"identifier":"fwrd_ok","name":"\(okSessionName)","status":"forwarding","paused":false,"labels":{"minibeam-sig":"\(okSignature)"},"openConnections":1,"totalConnections":3}]
+                        """
+                        : "[]"
+                    return ProcessResult(executable: "mutagen", arguments: arguments, exitCode: 0, stdout: stdout, stderr: "")
+                }
+                if arguments.starts(with: ["forward", "create"]) {
+                    forwardCreated.withLock { $0 = true }
+                    return ProcessResult(executable: "mutagen", arguments: arguments, exitCode: 0, stdout: "", stderr: "")
+                }
+                return ProcessResult(executable: "mutagen", arguments: arguments, exitCode: 0, stdout: "", stderr: "")
+            }
+            return ProcessResult(executable: executable, arguments: arguments, exitCode: 0, stdout: "", stderr: "")
+        }
+
+        let coordinator = SyncCoordinator(
+            mutagenService: MutagenService(processRunner: runner),
+            sshService: SSHService(processRunner: runner),
+            weChatService: WeChatDevToolsService(processRunner: runner),
+            callbacks: SyncCoordinatorCallbacks(
+                onOpenBrowserURL: { url in
+                    openedURLs.withLock { $0.append(url) }
+                }
+            ),
+            portAvailabilityCheck: { port, _ in
+                port == 13000 ? .inUse(detail: "本地模拟占用") : .available
+            }
+        )
+
+        await coordinator.startProject(portOnlyProject)
+        await coordinator.refreshStatuses(projects: [portOnlyProject])
+
+        let state = await coordinator.state(for: portOnlyProject.id)
+        // portOnly does not create a file sync session
+        #expect(state.phase == .idle)
+        #expect(!runner.calls.contains { $0.executable == "mutagen" && $0.arguments.starts(with: ["sync", "create"]) })
+
+        // Healthy rule is forwarding & auto-opened browser once
+        #expect(state.tunnelState(for: ruleOK.id).phase == .forwarding)
+        #expect(state.tunnelState(for: ruleOK.id).openConnections == 1)
+        #expect(openedURLs.withLock { $0 } == [URL(string: "http://localhost:18080")!])
+
+        // Conflicting rule failed independently with localPortInUse
+        if case .error(.localPortInUse(let port, _)) = state.tunnelState(for: ruleConflict.id).phase {
+            #expect(port == 13000)
+        } else {
+            Issue.record("Expected localPortInUse on ruleConflict")
+        }
+
+        // Global status & polling mode reflect tunnel states accurately
+        #expect(GlobalMenuBarStatus.aggregate(from: [state]) == .error)
+        #expect(PollingMode.resolve(uiVisible: true, states: [state]) == .normal)
+        #expect(PollingMode.resolve(uiVisible: false, states: [state]) == .background)
     }
 }

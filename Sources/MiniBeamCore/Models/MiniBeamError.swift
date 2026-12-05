@@ -15,6 +15,8 @@ public enum MiniBeamError: Error, LocalizedError, Sendable, Equatable {
     case sshHostKeyVerificationFailed(host: String)
     case remoteDirectoryNotFound(host: String, path: String)
     case localDirectoryCreationFailed(path: String, detail: String)
+    case localPortInUse(port: Int, detail: String?)
+    case mutagenForwardHalted(port: Int, detail: String?)
     case weChatCLINotFound(path: String)
     case weChatServicePortDisabled
     case weChatOpenFailed(String)
@@ -58,6 +60,16 @@ public enum MiniBeamError: Error, LocalizedError, Sendable, Equatable {
             return "远程产物目录不存在 (\(path))，请先在远程启动编译（如 npm run dev）。"
         case .localDirectoryCreationFailed(let path, let detail):
             return "无法创建本地同步目录 (\(path))：\(detail)"
+        case .localPortInUse(let port, let detail):
+            if let detail, !detail.isEmpty {
+                return "本地端口 \(port) 已被占用（\(detail)），无法建立隧道。"
+            }
+            return "本地端口 \(port) 已被其他程序占用，无法建立隧道。"
+        case .mutagenForwardHalted(let port, let detail):
+            if let detail, !detail.isEmpty {
+                return "端口 \(port) 隧道已中断：\(detail)"
+            }
+            return "端口 \(port) 隧道已中断。"
         case .weChatCLINotFound(let path):
             return "未找到微信开发者工具 CLI (\(path))，请在设置中确认路径。"
         case .weChatServicePortDisabled:
@@ -91,6 +103,11 @@ public enum MiniBeamError: Error, LocalizedError, Sendable, Equatable {
             return "重新选择本地存在的私钥文件（通常位于 ~/.ssh/ 目录）。"
         case .remoteDirectoryNotFound:
             return "在远程开发机运行对应框架的编译命令生成产物目录后，点击重试。"
+        case .localPortInUse(let port, _):
+            let suggested = port < 65535 ? port + 1 : 8080
+            return "请关闭本机占用 \(port) 端口的程序，或在配置中将本地端口改为其他空闲端口（如 \(suggested)）。"
+        case .mutagenForwardHalted:
+            return "请检查网络连接或远程 SSH 服务状态后重试。"
         case .weChatServicePortDisabled:
             return "打开微信开发者工具 -> 设置 -> 安全设置 -> 开启「服务端口」，然后再试。"
         default:

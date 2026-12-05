@@ -97,6 +97,95 @@ public enum UpdateAlertKind: Equatable, Sendable {
     case checkFailed(message: String)
 }
 
+public struct PortForwardRuleDraft: Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var label: String
+    public var remoteHost: String
+    public var remotePortText: String
+    public var localPortText: String
+    public var localPortManuallyEdited: Bool
+    public var allowsLANAccess: Bool
+    public var autoOpenInBrowser: Bool
+    public var enabled: Bool
+    public var isAdvancedExpanded: Bool
+
+    public init(
+        id: UUID = UUID(),
+        label: String = "",
+        remoteHost: String = "127.0.0.1",
+        remotePortText: String = "",
+        localPortText: String = "",
+        localPortManuallyEdited: Bool = false,
+        allowsLANAccess: Bool = false,
+        autoOpenInBrowser: Bool = false,
+        enabled: Bool = true,
+        isAdvancedExpanded: Bool = false
+    ) {
+        self.id = id
+        self.label = label
+        self.remoteHost = remoteHost
+        self.remotePortText = remotePortText
+        self.localPortText = localPortText
+        self.localPortManuallyEdited = localPortManuallyEdited
+        self.allowsLANAccess = allowsLANAccess
+        self.autoOpenInBrowser = autoOpenInBrowser
+        self.enabled = enabled
+        self.isAdvancedExpanded = isAdvancedExpanded
+    }
+
+    public init(from rule: PortForwardRule) {
+        let nonDefaultHost = rule.effectiveRemoteHost != "127.0.0.1"
+            && rule.effectiveRemoteHost.lowercased() != "localhost"
+        self.id = rule.id
+        self.label = rule.label
+        self.remoteHost = nonDefaultHost ? rule.effectiveRemoteHost : "127.0.0.1"
+        self.remotePortText = String(rule.remotePort)
+        self.localPortText = String(rule.localPort)
+        self.localPortManuallyEdited = rule.localPort != rule.remotePort
+        self.allowsLANAccess = rule.allowsLANAccess
+        self.autoOpenInBrowser = rule.autoOpenInBrowser
+        self.enabled = rule.enabled
+        self.isAdvancedExpanded = nonDefaultHost || rule.allowsLANAccess || rule.autoOpenInBrowser
+    }
+
+    public var parsedRemotePort: Int? {
+        SSHInputParser.parsePort(remotePortText)
+    }
+
+    public var parsedLocalPort: Int? {
+        SSHInputParser.parsePort(localPortText)
+    }
+
+    public var hasInvalidRemotePort: Bool {
+        !remotePortText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && parsedRemotePort == nil
+    }
+
+    public var hasInvalidLocalPort: Bool {
+        !localPortText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && parsedLocalPort == nil
+    }
+
+    public var isValid: Bool {
+        parsedRemotePort != nil && parsedLocalPort != nil
+    }
+
+    public func toRule() -> PortForwardRule? {
+        guard let remotePort = parsedRemotePort, let localPort = parsedLocalPort else {
+            return nil
+        }
+        let trimmedHost = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PortForwardRule(
+            id: id,
+            localPort: localPort,
+            remotePort: remotePort,
+            enabled: enabled,
+            label: label.trimmingCharacters(in: .whitespacesAndNewlines),
+            remoteHost: trimmedHost.isEmpty ? "127.0.0.1" : trimmedHost,
+            localBindAddress: allowsLANAccess ? "0.0.0.0" : "127.0.0.1",
+            autoOpenInBrowser: autoOpenInBrowser
+        )
+    }
+}
+
 public struct ProjectFormDraft: Equatable, Sendable {
     public let mode: ProjectFormMode
     public var projectID: UUID
@@ -121,6 +210,7 @@ public struct ProjectFormDraft: Equatable, Sendable {
     public var ignoreRulesText: String
     public var ignoreRulesManuallyEdited: Bool
     public var autoOpenDevTools: Bool
+    public var portForwards: [PortForwardRuleDraft]
     public var createdAt: Date
     public var sshTestResult: SSHConnectionTestResult?
     public var isAdvancedExpanded: Bool
@@ -149,6 +239,7 @@ public struct ProjectFormDraft: Equatable, Sendable {
         ignoreRulesText: String,
         ignoreRulesManuallyEdited: Bool,
         autoOpenDevTools: Bool,
+        portForwards: [PortForwardRuleDraft] = [],
         createdAt: Date,
         sshTestResult: SSHConnectionTestResult? = nil,
         isAdvancedExpanded: Bool = false
@@ -176,6 +267,7 @@ public struct ProjectFormDraft: Equatable, Sendable {
         self.ignoreRulesText = ignoreRulesText
         self.ignoreRulesManuallyEdited = ignoreRulesManuallyEdited
         self.autoOpenDevTools = autoOpenDevTools
+        self.portForwards = portForwards
         self.createdAt = createdAt
         self.sshTestResult = sshTestResult
         self.isAdvancedExpanded = isAdvancedExpanded
@@ -190,6 +282,7 @@ public final class AppStore {
     public private(set) var diagnostics: EnvironmentDiagnostics?
     public private(set) var sshHostEntries: [SSHHostEntry] = []
     public private(set) var logs: [LogEntry] = []
+    public private(set) var primaryLANIPv4: String? = nil
 
     // Desktop Workspace Navigation State
     public var workspaceSection: WorkspaceSection = .projects
@@ -403,14 +496,42 @@ public final class AppStore {
     }
 
     public var activeProjectCount: Int {
+        runtimeStates.values.filter { $0.hasAnyActiveSession }.count
+    }
+
+    public var activeSyncCount: Int {
         runtimeStates.values.filter { $0.phase.isActive }.count
     }
 
+    public var activeTunnelCount: Int {
+        runtimeStates.values.reduce(0) { $0 + $1.activeTunnelCount }
+    }
+
+    public var operationalStatusSummary: String {
+        let status = globalStatus
+        switch status {
+        case .idle:
+            return status.displayTitle
+        case .error:
+            return status.displayTitle
+        case .syncing:
+            if activeSyncCount == 0 && activeTunnelCount > 0 {
+                return "正在连接隧道 · \(activeTunnelCount) 个端口"
+            }
+            return "\(status.displayTitle) · \(activeProjectCount) 个运行中"
+        case .watching:
+            if activeSyncCount == 0 && activeTunnelCount > 0 {
+                return "隧道运行中 · \(activeTunnelCount) 个端口"
+            }
+            if activeTunnelCount > 0 {
+                return "\(status.displayTitle) · \(activeProjectCount) 项 (\(activeTunnelCount) 端口)"
+            }
+            return "\(status.displayTitle) · \(activeProjectCount) 个运行中"
+        }
+    }
+
     public var errorProjectCount: Int {
-        runtimeStates.values.filter {
-            if case .error = $0.phase { return true }
-            return false
-        }.count
+        runtimeStates.values.filter { $0.hasAnyError }.count
     }
 
     public var hasRunningSessions: Bool {
@@ -423,12 +544,12 @@ public final class AppStore {
 
     public var currentAppVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0.0"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.2.0"
     }
 
     public var currentBuildNumber: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "3"
     }
 
     public var availableUpdateRelease: AppReleaseInfo? {
@@ -462,7 +583,9 @@ public final class AppStore {
         guard let draft = activeFormDraft else { return false }
         switch draft.mode {
         case .create:
-            return !draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return draft.framework != .taro
+                || !draft.portForwards.isEmpty
+                || !draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !draft.remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -493,6 +616,18 @@ public final class AppStore {
                 .components(separatedBy: .newlines)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
+            let savedPortDrafts = saved.portForwards.map(PortForwardRuleDraft.init(from:))
+            let portsChanged: Bool = {
+                guard draft.portForwards.count == savedPortDrafts.count else { return true }
+                for (lhs, rhs) in zip(draft.portForwards, savedPortDrafts) {
+                    if let lRule = lhs.toRule(), let rRule = rhs.toRule() {
+                        if lRule != rRule { return true }
+                    } else if lhs != rhs {
+                        return true
+                    }
+                }
+                return false
+            }()
 
             return draftName != saved.name
                 || draft.framework != saved.framework
@@ -508,6 +643,7 @@ public final class AppStore {
                 || draftLocal != saved.local.previewPath.trimmingCharacters(in: .whitespacesAndNewlines)
                 || draftIgnores != saved.syncOptions.normalizedIgnores
                 || draft.autoOpenDevTools != saved.syncOptions.autoOpenDevTools
+                || portsChanged
         }
     }
 
@@ -678,6 +814,7 @@ public final class AppStore {
                 ignoreRulesText: project.syncOptions.ignore.joined(separator: "\n"),
                 ignoreRulesManuallyEdited: true,
                 autoOpenDevTools: project.syncOptions.autoOpenDevTools,
+                portForwards: project.portForwards.map(PortForwardRuleDraft.init(from:)),
                 createdAt: project.createdAt,
                 sshTestResult: nil,
                 isAdvancedExpanded: false
@@ -781,10 +918,16 @@ public final class AppStore {
                             self.showToast(desc)
                         }
                     }
+                },
+                onOpenBrowserURL: { url in
+                    Task { @MainActor in
+                        NSWorkspace.shared.open(url)
+                    }
                 }
             )
         )
 
+        primaryLANIPv4 = PortAvailabilityChecker.primaryLANIPv4Address()
         reloadSSHHosts()
         syncManagedSSHConfig(showErrorToast: false)
         await runDiagnostics(initialLaunch: true)
@@ -811,6 +954,9 @@ public final class AppStore {
 
     public func setPopoverVisible(_ visible: Bool) {
         isPopoverVisible = visible
+        if visible {
+            primaryLANIPv4 = PortAvailabilityChecker.primaryLANIPv4Address()
+        }
         Task {
             if visible {
                 await pollOnce()
@@ -821,6 +967,9 @@ public final class AppStore {
 
     public func setMainWindowVisible(_ visible: Bool) {
         isMainWindowVisible = visible
+        if visible {
+            primaryLANIPv4 = PortAvailabilityChecker.primaryLANIPv4Address()
+        }
         Task {
             if visible {
                 reloadSSHHosts()
@@ -898,7 +1047,7 @@ public final class AppStore {
 
         let existingIndex = config.projects.firstIndex(where: { $0.id == updated.id })
         let previousProject = existingIndex.map { config.projects[$0] }
-        let wasActive = runtimeState(for: updated.id).phase.isActive
+        let wasActive = runtimeState(for: updated.id).hasAnyActiveSession
 
         let secretKey = CredentialStore.secretKey(for: updated.id)
         if updated.remote.authMode == .sshConfig {
@@ -941,14 +1090,32 @@ public final class AppStore {
 
         if startImmediately {
             if isMutagenInstalled {
-                showToast("已保存「\(updated.name)」并开始同步")
+                showToast(
+                    updated.requiresFileSync
+                        ? "已保存「\(updated.name)」并开始同步"
+                        : "已保存「\(updated.name)」并启动端口隧道"
+                )
                 startProject(updated)
             } else {
                 showToast("已保存「\(updated.name)」，但内置同步引擎不可用，请重新安装 MiniBeam")
             }
-        } else if wasActive && isMutagenInstalled && previousProject?.syncSignature != updated.syncSignature {
-            showToast("已保存「\(updated.name)」并更新同步配置")
-            startProject(updated)
+        } else if wasActive && isMutagenInstalled && (
+            previousProject?.syncSignature != updated.syncSignature
+                || previousProject?.requiresFileSync != updated.requiresFileSync
+                || previousProject?.portForwards != updated.portForwards
+        ) {
+            showToast("已保存「\(updated.name)」并更新运行配置")
+            let snapshotProjects = config.projects
+            Task {
+                await coordinator.reconcileActiveProjectAfterSave(
+                    updated,
+                    previousProject: previousProject,
+                    allProjects: snapshotProjects
+                )
+                await coordinator.refreshStatuses(projects: config.projects)
+                await refreshLogs()
+                await updatePollingSchedule()
+            }
         } else {
             showToast("已保存「\(updated.name)」")
         }
@@ -1020,7 +1187,7 @@ public final class AppStore {
     }
 
     public func stopAllActiveProjects() {
-        let active = config.projects.filter { runtimeState(for: $0.id).phase.isActive }
+        let active = config.projects.filter { runtimeState(for: $0.id).hasAnyActiveSession }
         guard !active.isEmpty else { return }
         Task {
             for project in active {
@@ -1028,16 +1195,117 @@ public final class AppStore {
             }
             await refreshLogs()
             await updatePollingSchedule()
-            showToast("已暂停 \(active.count) 个同步项目")
+            showToast("已暂停 \(active.count) 个运行中的项目")
         }
     }
 
     public func toggleProject(_ project: SyncProject) {
         let state = runtimeState(for: project.id)
-        if state.phase.isActive {
+        if state.hasAnyActiveSession {
             stopProject(project, terminate: false)
         } else {
             startProject(project)
+        }
+    }
+
+    // MARK: - Port Tunnel Actions
+
+    public func conflictingProjectName(forLocalPort port: Int, excludingProjectID: UUID) -> String? {
+        for project in config.projects where project.id != excludingProjectID {
+            if project.portForwards.contains(where: { $0.enabled && $0.localPort == port }) {
+                return project.name
+            }
+        }
+        return nil
+    }
+
+    public func toggleTunnelRule(projectID: UUID, ruleID: UUID) {
+        guard let pIndex = config.projects.firstIndex(where: { $0.id == projectID }),
+              let rIndex = config.projects[pIndex].portForwards.firstIndex(where: { $0.id == ruleID })
+        else {
+            return
+        }
+
+        let wasFormClean = !isFormDirty
+        config.projects[pIndex].portForwards[rIndex].enabled.toggle()
+        config.projects[pIndex].updatedAt = Date()
+        let updatedProject = config.projects[pIndex]
+        let updatedRule = updatedProject.portForwards[rIndex]
+        persistConfig()
+
+        if wasFormClean, activeFormDraft?.mode == .edit(projectID) {
+            ensureFormDraft(for: .edit(projectID), forceReset: true)
+        }
+
+        let snapshotProjects = config.projects
+        Task {
+            if updatedRule.enabled {
+                if isMutagenInstalled {
+                    await coordinator.startTunnelRule(
+                        project: updatedProject,
+                        ruleID: ruleID,
+                        allProjects: snapshotProjects
+                    )
+                    await coordinator.refreshStatuses(projects: config.projects)
+                }
+            } else {
+                await coordinator.stopTunnelRule(
+                    project: updatedProject,
+                    ruleID: ruleID,
+                    terminate: true
+                )
+            }
+            await refreshLogs()
+            await updatePollingSchedule()
+        }
+    }
+
+    public func retryTunnelRule(project: SyncProject, ruleID: UUID) {
+        guard isMutagenInstalled else {
+            showToast("内置同步引擎不可用，请重新安装 MiniBeam")
+            return
+        }
+        let snapshotProjects = config.projects
+        Task {
+            await coordinator.startTunnelRule(
+                project: project,
+                ruleID: ruleID,
+                allProjects: snapshotProjects
+            )
+            await coordinator.refreshStatuses(projects: config.projects)
+            await refreshLogs()
+            await updatePollingSchedule()
+        }
+    }
+
+    public func openTunnel(_ rule: PortForwardRule) {
+        if rule.looksLikeHTTPPort, let url = rule.localHTTPURL {
+            NSWorkspace.shared.open(url)
+        } else {
+            copyTunnelLocalAddress(rule, includeScheme: false)
+        }
+    }
+
+    public func openTunnelInBrowser(_ rule: PortForwardRule) {
+        if let url = rule.localHTTPURL {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    public func copyTunnelLocalAddress(_ rule: PortForwardRule, includeScheme: Bool? = nil) {
+        let useScheme = includeScheme ?? rule.looksLikeHTTPPort
+        let text = useScheme ? "http://localhost:\(rule.localPort)" : "127.0.0.1:\(rule.localPort)"
+        copyToPasteboard(text, feedback: "已复制 \(text)")
+    }
+
+    public func copyTunnelLANAddress(_ rule: PortForwardRule) {
+        let resolvedIP = primaryLANIPv4 ?? PortAvailabilityChecker.primaryLANIPv4Address()
+        if let ip = resolvedIP {
+            primaryLANIPv4 = ip
+            let text = rule.lanAccessString(lanIP: ip)
+            copyToPasteboard(text, feedback: "已复制局域网地址 \(text)")
+        } else {
+            showToast("暂未检测到局域网 IPv4 地址，请检查 Wi-Fi 或网络连接")
         }
     }
 

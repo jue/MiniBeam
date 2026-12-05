@@ -422,10 +422,10 @@ final class MiniBeamAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.alertStyle = .informational
-            alert.messageText = "仍有 \(store.activeProjectCount) 个同步任务正在运行"
-            alert.informativeText = "退出 MiniBeam 时，是否同时停止所有后台同步任务？"
-            alert.addButton(withTitle: "保留后台同步并退出")
-            alert.addButton(withTitle: "停止所有同步并退出")
+            alert.messageText = "仍有 \(store.activeProjectCount) 个后台同步或隧道任务正在运行"
+            alert.informativeText = "退出 MiniBeam 时，是否同时停止所有后台同步与端口隧道会话？"
+            alert.addButton(withTitle: "保留后台运行并退出")
+            alert.addButton(withTitle: "停止所有任务并退出")
             alert.addButton(withTitle: "取消")
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = "记住我的选择（可在设置中修改）"

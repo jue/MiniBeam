@@ -19,14 +19,14 @@ public enum PollingMode: Sendable, Equatable {
         uiVisible: Bool,
         states: [ProjectRuntimeState]
     ) -> PollingMode {
-        let hasActive = states.contains { $0.phase.isActive }
+        let hasActive = states.contains { $0.hasAnyActiveSession }
         guard hasActive else { return .suspended }
 
         if !uiVisible {
             return .background
         }
 
-        let hasSyncing = states.contains { $0.phase.isSyncingLike }
+        let hasSyncing = states.contains { $0.hasAnyTransitioningOrSyncing }
         return hasSyncing ? .fast : .normal
     }
 

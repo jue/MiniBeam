@@ -301,6 +301,21 @@ public struct SSHService: Sendable {
         }
     }
 
+    /// Verifies SSH host reachability and authentication only (ignoring `remote.distPath`),
+    /// used for `.portOnly` tunnel projects that do not sync a remote directory.
+    public func verifySSHConnectivity(
+        remote: RemoteConfig,
+        secret: String? = nil,
+        projectID: UUID? = nil
+    ) async throws {
+        var hostOnlyRemote = remote
+        hostOnlyRemote.distPath = ""
+        let result = await testConnection(remote: hostOnlyRemote, secret: secret, projectID: projectID)
+        if let error = result.error {
+            throw error
+        }
+    }
+
     public func verifyRemoteDirectory(host: String, port: Int? = nil, path: String) async throws {
         let result = await testConnection(host: host, port: port, remotePath: path)
         if let error = result.error {

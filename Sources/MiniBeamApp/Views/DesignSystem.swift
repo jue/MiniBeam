@@ -233,6 +233,7 @@ struct SectionTitleRow: View {
 struct SyncStatusBadge: View {
     let phase: SyncPhase
     var compact: Bool = false
+    var isPortOnly: Bool = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -246,13 +247,27 @@ struct SyncStatusBadge: View {
                     .fill(badgeColor)
                     .frame(width: 5.5, height: 5.5)
             }
-            Text(phase.shortLabel)
+            Text(labelText)
                 .font(.system(size: compact ? 10 : 10.5, weight: .medium))
                 .foregroundStyle(badgeColor)
         }
         .padding(.horizontal, compact ? 6 : 7)
         .padding(.vertical, compact ? 2 : 2.5)
         .background(badgeColor.opacity(0.12), in: Capsule())
+    }
+
+    private var labelText: String {
+        guard isPortOnly else { return phase.shortLabel }
+        switch phase {
+        case .watching:
+            return "隧道已通"
+        case .syncing:
+            return "连接中"
+        case .error:
+            return "隧道异常"
+        default:
+            return phase.shortLabel
+        }
     }
 
     private var badgeColor: Color {
@@ -269,6 +284,8 @@ struct ToastPillView: View {
             || message.contains("不可用")
             || message.contains("未找到")
             || message.contains("未在")
+            || message.contains("占用")
+            || message.contains("冲突")
     }
 
     var body: some View {
@@ -420,6 +437,17 @@ func frameworkAccentColor(_ framework: FrameworkType) -> Color {
         return .orange
     case .custom:
         return .purple
+    case .portOnly:
+        return .teal
+    }
+}
+
+func tunnelPhaseColor(_ phase: TunnelPhase) -> Color {
+    switch phase {
+    case .idle: return .secondary
+    case .forwarding: return .green
+    case .starting, .connecting, .stopping: return .blue
+    case .error: return .red
     }
 }
 

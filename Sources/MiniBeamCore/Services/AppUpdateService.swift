@@ -144,7 +144,7 @@ public actor AppUpdateService {
         let resolvedRepo = Self.resolveRepository(override: repository)
         self.repository = resolvedRepo
         self.currentVersionProvider = currentVersionProvider ?? {
-            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
         }
         self.bundleIdentifierProvider = bundleIdentifierProvider ?? {
             Bundle.main.bundleIdentifier

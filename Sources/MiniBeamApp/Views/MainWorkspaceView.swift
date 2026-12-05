@@ -98,10 +98,7 @@ struct MainWorkspaceView: View {
     }
 
     private var statusSubtitle: String {
-        if store.activeProjectCount > 0 {
-            return "\(store.globalStatus.displayTitle) · \(store.activeProjectCount)"
-        }
-        return store.globalStatus.displayTitle
+        store.operationalStatusSummary
     }
 
     private func sidebarUpdateBanner(release: AppReleaseInfo) -> some View {

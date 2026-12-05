@@ -12,6 +12,25 @@ public struct ParsedSSHInput: Sendable, Equatable {
     }
 }
 
+public struct ParsedPortForwardSpec: Sendable, Equatable {
+    public let localPort: Int
+    public let remoteHost: String?
+    public let remotePort: Int
+    public let allowLAN: Bool?
+
+    public init(
+        localPort: Int,
+        remoteHost: String? = nil,
+        remotePort: Int,
+        allowLAN: Bool? = nil
+    ) {
+        self.localPort = localPort
+        self.remoteHost = remoteHost
+        self.remotePort = remotePort
+        self.allowLAN = allowLAN
+    }
+}
+
 /// Pure helpers for parsing pasted SSH commands/endpoints and inferring sensible project names.
 public enum SSHInputParser {
     private static let sshOptionsWithArgument: Set<String> = [
@@ -272,6 +291,139 @@ public enum SSHInputParser {
         }
 
         return nil
+    }
+
+    /// Parses pasted port forward specifications into one or more structured `(localPort, remoteHost, remotePort, allowLAN)` items.
+    ///
+    /// Supported forms include:
+    /// - `8080` -> `8080 -> 8080`
+    /// - `3000:8080` -> `localhost:3000 -> 127.0.0.1:8080`
+    /// - `3000:10.0.0.8:8080` -> `localhost:3000 -> 10.0.0.8:8080`
+    /// - `0.0.0.0:3000:127.0.0.1:8080` -> `0.0.0.0:3000 -> 127.0.0.1:8080` (`allowLAN: true`)
+    /// - `http://localhost:5173/app` -> `5173 -> 5173`
+    /// - `ssh -N -L 3000:localhost:8080 -L 5173:localhost:5173 root@dev` -> extracts all `-L` rules
+    public static func parsePortForwardSpecs(_ raw: String) -> [ParsedPortForwardSpec] {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        if trimmed.count >= 2, trimmed.hasPrefix("`"), trimmed.hasSuffix("`") {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.hasPrefix("$ ") {
+            trimmed = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let tokens = tokenizeShellCommand(trimmed)
+        if tokens.first?.lowercased() == "ssh" {
+            var results: [ParsedPortForwardSpec] = []
+            var idx = 1
+            while idx < tokens.count {
+                let token = tokens[idx]
+                if token == "-L", idx + 1 < tokens.count {
+                    if let spec = parseSingleForwardToken(tokens[idx + 1]) {
+                        results.append(spec)
+                    }
+                    idx += 2
+                    continue
+                }
+                if token.hasPrefix("-L"), token.count > 2 {
+                    let attached = String(token.dropFirst(2))
+                    if let spec = parseSingleForwardToken(attached) {
+                        results.append(spec)
+                    }
+                    idx += 1
+                    continue
+                }
+                idx += 1
+            }
+            return results
+        }
+
+        // Comma or whitespace separated specs (e.g. "3000, 8080" or "3000:8080")
+        let parts = trimmed
+            .replacingOccurrences(of: ",", with: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+
+        return parts.compactMap { parseSingleForwardToken($0) }
+    }
+
+    public static func parsePortForwardSpec(_ raw: String) -> ParsedPortForwardSpec? {
+        parsePortForwardSpecs(raw).first
+    }
+
+    private static func parseSingleForwardToken(_ raw: String) -> ParsedPortForwardSpec? {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return nil }
+
+        // Plain port: "8080" or ":8080"
+        let strippedLeadingColon = token.hasPrefix(":") ? String(token.dropFirst()) : token
+        if let singlePort = parsePort(strippedLeadingColon) {
+            return ParsedPortForwardSpec(localPort: singlePort, remoteHost: nil, remotePort: singlePort)
+        }
+
+        // URL form: "http://localhost:5173/..."
+        if token.contains("://"), let comps = URLComponents(string: token), let urlPort = comps.port, (1...65535).contains(urlPort) {
+            return ParsedPortForwardSpec(localPort: urlPort, remoteHost: nil, remotePort: urlPort)
+        }
+
+        let segments = token.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        switch segments.count {
+        case 2:
+            // Either "localPort:remotePort" or "localhost:8080"
+            if let lp = parsePort(segments[0]), let rp = parsePort(segments[1]) {
+                return ParsedPortForwardSpec(localPort: lp, remoteHost: nil, remotePort: rp)
+            }
+            let hostCandidate = segments[0].lowercased()
+            if (hostCandidate == "localhost" || hostCandidate == "127.0.0.1" || hostCandidate == "0.0.0.0"),
+               let p = parsePort(segments[1])
+            {
+                let allowLAN: Bool? = (hostCandidate == "0.0.0.0") ? true : nil
+                return ParsedPortForwardSpec(localPort: p, remoteHost: nil, remotePort: p, allowLAN: allowLAN)
+            }
+            return nil
+
+        case 3:
+            // "localPort:remoteHost:remotePort"
+            guard let lp = parsePort(segments[0]),
+                  !segments[1].isEmpty,
+                  let rp = parsePort(segments[2])
+            else {
+                return nil
+            }
+            let normalizedHost = normalizeOptionalRemoteHost(segments[1])
+            return ParsedPortForwardSpec(localPort: lp, remoteHost: normalizedHost, remotePort: rp)
+
+        case 4:
+            // "localBind:localPort:remoteHost:remotePort"
+            let bindAddr = segments[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !bindAddr.isEmpty,
+                  let lp = parsePort(segments[1]),
+                  !segments[2].isEmpty,
+                  let rp = parsePort(segments[3])
+            else {
+                return nil
+            }
+            let allowLAN: Bool? = (bindAddr == "0.0.0.0" || bindAddr == "*") ? true : false
+            let normalizedHost = normalizeOptionalRemoteHost(segments[2])
+            return ParsedPortForwardSpec(
+                localPort: lp,
+                remoteHost: normalizedHost,
+                remotePort: rp,
+                allowLAN: allowLAN
+            )
+
+        default:
+            return nil
+        }
+    }
+
+    private static func normalizeOptionalRemoteHost(_ rawHost: String) -> String? {
+        let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "127.0.0.1" || trimmed.lowercased() == "localhost" {
+            return nil
+        }
+        return trimmed
     }
 
     // MARK: - Private Helpers

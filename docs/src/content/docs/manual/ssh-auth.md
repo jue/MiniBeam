@@ -18,6 +18,10 @@ MiniBeam 针对日常远程开发中的各种 SSH 场景做了深度适配，无
 | `` `ssh dev-server` `` 或 `$ ssh dev-server` | 自动去除反引号和提示符，识别主机 `dev-server` |
 | `[2001:db8::1]:2222` | 正确识别 IPv6 地址与端口 `2222` |
 
+:::tip[粘贴 `ssh -L` 端口转发命令]
+如果你的命令里带有 `-L` 端口映射参数（如 `ssh -N -L 3000:localhost:8080 -L 5173:localhost:5173 root@dev`），在下方「远程端口本地隧道」的端口输入框粘贴该命令即可一次性批量提取所有转发规则。详见 [远程端口本地隧道](../port-forwarding/)。
+:::
+
 ## 自动读取 `~/.ssh/config`
 
 MiniBeam 会自动解析你本机的 `~/.ssh/config` 文件，并递归支持其中的 `Include` 指令（例如 `~/.ssh/config.d/*`），在表单中提供下拉主机别名列表。
@@ -52,7 +56,8 @@ chmod 600 ~/.ssh/your_private_key
 适合临时测试机或不方便部署公钥的远程服务器。填入用户名、端口与密码即可连接。
 
 :::note[服务端限制说明]
-部分云主机在 `/etc/ssh/sshd_config` 中默认关闭了 `PasswordAuthentication`。若测试连接提示服务端已禁用密码登录，请改用「密钥文件」或「默认免密」方式。
+- 部分云主机在 `/etc/ssh/sshd_config` 中默认关闭了 `PasswordAuthentication`。若测试连接提示服务端已禁用密码登录，请改用「密钥文件」或「默认免密」方式。
+- 如果服务器在 `sshd_config` 中关闭了 `AllowTcpForwarding no`，MiniBeam 的 [远程端口本地隧道](../port-forwarding/) 依然可以正常使用——底层通过远端 Mutagen Agent 在标准 SSH 会话通道内转发流量，不依赖 OpenSSH 原生 TCP 转发权限。
 :::
 
 ## 凭据如何安全存储？

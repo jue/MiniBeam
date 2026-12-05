@@ -76,13 +76,44 @@ struct ProjectFormView: View {
         }
     }
 
+    private func duplicateLocalPorts(in draft: ProjectFormDraft) -> Set<Int> {
+        var seen = Set<Int>()
+        var duplicates = Set<Int>()
+        for rule in draft.portForwards where rule.enabled {
+            if let lp = rule.parsedLocalPort {
+                if !seen.insert(lp).inserted {
+                    duplicates.insert(lp)
+                }
+            }
+        }
+        return duplicates
+    }
+
+    private var arePortForwardsValid: Bool {
+        guard let draft = currentDraft else { return false }
+        if draft.portForwards.contains(where: { !$0.isValid }) {
+            return false
+        }
+        if !duplicateLocalPorts(in: draft).isEmpty {
+            return false
+        }
+        if !draft.framework.requiresFileSync {
+            return draft.portForwards.contains(where: { $0.enabled && $0.isValid })
+        }
+        return true
+    }
+
     private var isValid: Bool {
-        guard let draft = currentDraft, !parsedPortError else { return false }
-        let baseValid = !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !draft.localPreviewPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard baseValid else { return false }
+        guard let draft = currentDraft, !parsedPortError, arePortForwardsValid else { return false }
+        let hasName = !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasHost = !draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasName && hasHost else { return false }
+
+        if draft.framework.requiresFileSync {
+            let pathsValid = !draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !draft.localPreviewPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard pathsValid else { return false }
+        }
 
         switch draft.authMode {
         case .sshConfig:
@@ -118,7 +149,10 @@ struct ProjectFormView: View {
 
                         remoteSectionCard(draft)
                         localPreviewSectionCard(draft)
-                        advancedOptionsCard(draft)
+                        portForwardingSectionCard(draft)
+                        if draft.framework.requiresFileSync {
+                            advancedOptionsCard(draft)
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
@@ -285,7 +319,7 @@ struct ProjectFormView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .center, spacing: 12) {
                         HStack(spacing: 5) {
-                            fieldLabel("开发框架")
+                            fieldLabel("项目模式")
                             Circle()
                                 .fill(frameworkAccentColor(draft.framework))
                                 .frame(width: 6.5, height: 6.5)
@@ -299,21 +333,44 @@ struct ProjectFormView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(maxWidth: 360)
+                        .frame(maxWidth: 450)
 
                         Spacer()
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        fieldLabel("远程编译产物目录")
-                        TextField(draft.framework.defaultRemoteDistHint, text: remoteDistPathBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .focused($focusedField, equals: .remoteDistPath)
-                        Text(remotePathHintText(for: draft.framework))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if draft.framework.requiresFileSync {
+                        VStack(alignment: .leading, spacing: 4) {
+                            fieldLabel("远程编译产物目录")
+                            TextField(draft.framework.defaultRemoteDistHint, text: remoteDistPathBinding)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .focused($focusedField, equals: .remoteDistPath)
+                            Text(remotePathHintText(for: draft.framework))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        HStack(spacing: 6) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.teal)
+                            Text("仅端口隧道模式：不创建也不镜像本地文件夹，专用于将远程 Web / API / 数据库端口映射到本机 localhost:端口。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.teal.opacity(0.08))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(Color.teal.opacity(0.2), lineWidth: 1)
+                                )
+                        )
                     }
                 }
 
@@ -331,7 +388,7 @@ struct ProjectFormView: View {
                                 Image(systemName: "network")
                                     .font(.system(size: 11.5))
                             }
-                            Text("测试 SSH 连接与产物目录")
+                            Text(draft.framework.requiresFileSync ? "测试 SSH 连接与产物目录" : "测试 SSH 服务器连接")
                                 .font(.system(size: 12, weight: .medium))
                         }
                     }
@@ -343,7 +400,7 @@ struct ProjectFormView: View {
                 }
 
                 if let result = draft.sshTestResult {
-                    sshTestResultBadge(result)
+                    sshTestResultBadge(result, requiresFileSync: draft.framework.requiresFileSync)
                 }
             }
         }
@@ -631,9 +688,17 @@ struct ProjectFormView: View {
     }
 
     @ViewBuilder
-    private func sshTestResultBadge(_ result: SSHConnectionTestResult) -> some View {
+    private func sshTestResultBadge(_ result: SSHConnectionTestResult, requiresFileSync: Bool) -> some View {
         let status: (icon: String, color: Color, message: String, detail: String?) = {
             if result.reachable {
+                if !requiresFileSync {
+                    return (
+                        "checkmark.circle.fill",
+                        .green,
+                        "SSH 连通正常（\(result.latencyMs)ms），可直接建立远程端口隧道",
+                        nil
+                    )
+                }
                 if result.remoteDirectoryExists == true {
                     if result.hasMiniProgramConfig == true {
                         return (
@@ -734,59 +799,212 @@ struct ProjectFormView: View {
 
     private func localPreviewSectionCard(_ draft: ProjectFormDraft) -> some View {
         MiniBeamCard(padding: 15) {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitleRow(title: "本地目录与微信预览联动", icon: "folder.fill")
+            if draft.framework.requiresFileSync {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitleRow(title: "本地目录与微信预览联动", icon: "folder.fill")
 
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        fieldLabel("项目名称")
-                        TextField("填写远程目录后自动推断，或手动输入", text: nameBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .focused($focusedField, equals: .name)
-                    }
-                    .frame(width: 210)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        fieldLabel("本地预览目录")
-                        HStack(spacing: 6) {
-                            TextField("~/MiniBeam/my-app", text: localPreviewPathBinding)
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            fieldLabel("项目名称")
+                            TextField("填写远程目录后自动推断，或手动输入", text: nameBinding)
                                 .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12, design: .monospaced))
-                                .focused($focusedField, equals: .localPreviewPath)
+                                .font(.system(size: 12))
+                                .focused($focusedField, equals: .name)
+                        }
+                        .frame(width: 210)
 
-                            Button("选择…") {
-                                Task { await chooseLocalDirectory() }
+                        VStack(alignment: .leading, spacing: 4) {
+                            fieldLabel("本地预览目录")
+                            HStack(spacing: 6) {
+                                TextField("~/MiniBeam/my-app", text: localPreviewPathBinding)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .focused($focusedField, equals: .localPreviewPath)
+
+                                Button("选择…") {
+                                    Task { await chooseLocalDirectory() }
+                                }
+                                .controlSize(.regular)
                             }
-                            .controlSize(.regular)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    Text("默认存放在个人可见目录 ~/MiniBeam 下，方便直接用 Finder 或微信开发者工具查看。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+
+                    Divider()
+                        .opacity(0.6)
+
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("首次同步就绪后自动拉起微信开发者工具")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.primary)
+                            Text("当远程产物首次完整同步到本地目录后，自动调用微信 CLI 打开该项目")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Toggle("", isOn: autoOpenDevToolsBinding)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionTitleRow(
+                        title: "隧道组名称",
+                        icon: "tag.fill",
+                        trailing: "用于在菜单栏与项目列表中标识该主机隧道"
+                    )
+
+                    TextField("如：后端联调 API / 远程 H5 预览", text: nameBinding)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .focused($focusedField, equals: .name)
+                }
+            }
+        }
+    }
+
+    // MARK: - Card 2.5: Remote Port Forwarding (`localhost:<port>`)
+
+    private func portForwardingSectionCard(_ draft: ProjectFormDraft) -> some View {
+        let duplicates = duplicateLocalPorts(in: draft)
+        let isPortOnly = !draft.framework.requiresFileSync
+
+        return MiniBeamCard(padding: 15) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isPortOnly ? Color.teal : .secondary)
+
+                    Text("远程端口本地隧道（localhost 访问）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    if !isPortOnly {
+                        Text("可选")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.05), in: Capsule())
+                    }
+
+                    Spacer()
+
+                    Button {
+                        addPortForwardRule()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("添加端口映射")
+                                .font(.system(size: 11.5, weight: .medium))
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
 
-                Text("默认存放在个人可见目录 ~/MiniBeam 下，方便直接用 Finder 或微信开发者工具查看。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                if draft.portForwards.isEmpty {
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("将远程服务器上运行的 API、H5 开发服或数据库端口安全映射到本机 localhost:端口")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Text("快捷添加常用端口：")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.tertiary)
 
-                Divider()
-                    .opacity(0.6)
+                                ForEach([3000, 5173, 8080, 10086], id: \.self) { presetPort in
+                                    Button(":\(String(presetPort))") {
+                                        addPresetPortRule(presetPort)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.1), in: Capsule())
+                                }
+                            }
+                        }
 
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("首次同步就绪后自动拉起微信开发者工具")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.primary)
-                        Text("当远程产物首次完整同步到本地目录后，自动调用微信 CLI 打开该项目")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
+                            .fill(MiniBeamTheme.surfaceFill)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
+                                    .strokeBorder(MiniBeamTheme.subtleBorder, lineWidth: 1)
+                            )
+                    )
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(draft.portForwards) { ruleDraft in
+                            let crossProjectConflict: String? = {
+                                guard ruleDraft.enabled, let lp = ruleDraft.parsedLocalPort else { return nil }
+                                return store.conflictingProjectName(
+                                    forLocalPort: lp,
+                                    excludingProjectID: draft.projectID
+                                )
+                            }()
+                            let isDuplicateInDraft = ruleDraft.enabled
+                                && ruleDraft.parsedLocalPort.map { duplicates.contains($0) } == true
+
+                            PortForwardRuleEditorRow(
+                                rule: ruleDraft,
+                                lanIP: store.primaryLANIPv4,
+                                isDuplicateInDraft: isDuplicateInDraft,
+                                conflictingProjectName: crossProjectConflict,
+                                onUpdateLabel: { newLabel in
+                                    updatePortRule(id: ruleDraft.id) { $0.label = SSHInputParser.sanitizeSingleLineInput(newLabel) }
+                                },
+                                onUpdateRemotePort: { newRemote in
+                                    handleRemotePortInput(ruleID: ruleDraft.id, rawInput: newRemote)
+                                },
+                                onUpdateLocalPort: { newLocal in
+                                    handleLocalPortInput(ruleID: ruleDraft.id, rawInput: newLocal)
+                                },
+                                onUpdateRemoteHost: { newHost in
+                                    updatePortRule(id: ruleDraft.id) {
+                                        $0.remoteHost = SSHInputParser.sanitizeSingleLineInput(newHost)
+                                    }
+                                },
+                                onToggleEnabled: { enabled in
+                                    updatePortRule(id: ruleDraft.id) { $0.enabled = enabled }
+                                },
+                                onToggleLAN: { allowLAN in
+                                    updatePortRule(id: ruleDraft.id) { $0.allowsLANAccess = allowLAN }
+                                },
+                                onToggleAutoOpenBrowser: { autoOpen in
+                                    updatePortRule(id: ruleDraft.id) { $0.autoOpenInBrowser = autoOpen }
+                                },
+                                onToggleAdvanced: {
+                                    updatePortRule(id: ruleDraft.id) { $0.isAdvancedExpanded.toggle() }
+                                },
+                                onDelete: {
+                                    removePortRule(id: ruleDraft.id)
+                                }
+                            )
+                        }
                     }
 
-                    Spacer(minLength: 8)
-
-                    Toggle("", isOn: autoOpenDevToolsBinding)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                    Text("提示：输入远程端口会自动同步填入相同本地端口；也支持直接在远程端口框粘贴 3000:8080 或 ssh -L 命令自动解析。")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
                 }
             }
         }
@@ -908,7 +1126,7 @@ struct ProjectFormView: View {
                 .controlSize(.regular)
                 .disabled(!isValid)
 
-                Button("保存并开始同步") {
+                Button(draft.framework.requiresFileSync ? "保存并开始同步" : "保存并启动隧道") {
                     save(startImmediately: true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -1039,8 +1257,14 @@ struct ProjectFormView: View {
             set: { newFramework in
                 updateDraft { draft in
                     draft.framework = newFramework
-                    if !isEditing && !draft.ignoreRulesManuallyEdited {
+                    if !isEditing && newFramework.requiresFileSync && !draft.ignoreRulesManuallyEdited {
                         draft.ignoreRulesText = newFramework.defaultIgnoreRules.joined(separator: "\n")
+                    }
+                    if newFramework == .portOnly {
+                        if draft.portForwards.isEmpty {
+                            draft.portForwards.append(PortForwardRuleDraft())
+                        }
+                        inferPortOnlyNameIfNeeded(&draft)
                     }
                 }
             }
@@ -1160,6 +1384,120 @@ struct ProjectFormView: View {
             return "原生小程序填写包含 app.json / project.config.json 的根目录"
         case .custom:
             return "填写远程服务器上最终给微信开发者工具打开的编译产物目录"
+        case .portOnly:
+            return ""
+        }
+    }
+
+    private func inferPortOnlyNameIfNeeded(_ draft: inout ProjectFormDraft) {
+        guard !isEditing, !draft.nameManuallyEdited else { return }
+        let hostRaw = draft.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !hostRaw.isEmpty else { return }
+        let bareHost = RemoteConfig(host: hostRaw, distPath: "").bareHostName
+        guard !bareHost.isEmpty else { return }
+        if let firstPort = draft.portForwards.first?.parsedLocalPort {
+            draft.name = "\(bareHost):\(String(firstPort))"
+        } else {
+            draft.name = bareHost
+        }
+    }
+
+    private func addPortForwardRule() {
+        updateDraft { draft in
+            draft.portForwards.append(PortForwardRuleDraft())
+        }
+    }
+
+    private func addPresetPortRule(_ port: Int) {
+        updateDraft { draft in
+            if draft.portForwards.contains(where: { $0.parsedLocalPort == port }) {
+                return
+            }
+            draft.portForwards.append(
+                PortForwardRuleDraft(
+                    remotePortText: String(port),
+                    localPortText: String(port),
+                    localPortManuallyEdited: false
+                )
+            )
+            if draft.framework == .portOnly {
+                inferPortOnlyNameIfNeeded(&draft)
+            }
+        }
+    }
+
+    private func removePortRule(id: UUID) {
+        updateDraft { draft in
+            draft.portForwards.removeAll { $0.id == id }
+        }
+    }
+
+    private func updatePortRule(id: UUID, _ mutate: (inout PortForwardRuleDraft) -> Void) {
+        updateDraft { draft in
+            guard let index = draft.portForwards.firstIndex(where: { $0.id == id }) else { return }
+            mutate(&draft.portForwards[index])
+            if draft.framework == .portOnly {
+                inferPortOnlyNameIfNeeded(&draft)
+            }
+        }
+    }
+
+    private func handleRemotePortInput(ruleID: UUID, rawInput: String) {
+        let oldValue = currentDraft?.portForwards.first(where: { $0.id == ruleID })?.remotePortText ?? ""
+        let isPasteLike = !SSHInputParser.isSingleCharacterEdit(from: oldValue, to: rawInput)
+        if isPasteLike, (rawInput.contains(":") || rawInput.contains(" ") || rawInput.lowercased().contains("ssh")) {
+            let specs = SSHInputParser.parsePortForwardSpecs(rawInput)
+            if let first = specs.first {
+                updateDraft { draft in
+                    guard let index = draft.portForwards.firstIndex(where: { $0.id == ruleID }) else { return }
+                    draft.portForwards[index].remotePortText = String(first.remotePort)
+                    draft.portForwards[index].localPortText = String(first.localPort)
+                    draft.portForwards[index].localPortManuallyEdited = (first.localPort != first.remotePort)
+                    if let host = first.remoteHost {
+                        draft.portForwards[index].remoteHost = host
+                        draft.portForwards[index].isAdvancedExpanded = true
+                    }
+                    if let allowLAN = first.allowLAN {
+                        draft.portForwards[index].allowsLANAccess = allowLAN
+                        if allowLAN {
+                            draft.portForwards[index].isAdvancedExpanded = true
+                        }
+                    }
+                    for extra in specs.dropFirst() {
+                        draft.portForwards.append(
+                            PortForwardRuleDraft(
+                                remoteHost: extra.remoteHost ?? "127.0.0.1",
+                                remotePortText: String(extra.remotePort),
+                                localPortText: String(extra.localPort),
+                                localPortManuallyEdited: extra.localPort != extra.remotePort,
+                                allowsLANAccess: extra.allowLAN ?? false,
+                                isAdvancedExpanded: extra.remoteHost != nil || extra.allowLAN == true
+                            )
+                        )
+                    }
+                    if draft.framework == .portOnly {
+                        inferPortOnlyNameIfNeeded(&draft)
+                    }
+                }
+                store.showToast("已自动解析端口映射规则")
+                return
+            }
+        }
+
+        let sanitized = SSHInputParser.sanitizePortInput(rawInput)
+        updatePortRule(id: ruleID) { rule in
+            rule.remotePortText = sanitized
+            if !rule.localPortManuallyEdited {
+                rule.localPortText = sanitized
+            }
+        }
+    }
+
+    private func handleLocalPortInput(ruleID: UUID, rawInput: String) {
+        let sanitized = SSHInputParser.sanitizePortInput(rawInput)
+        updatePortRule(id: ruleID) { rule in
+            rule.localPortText = sanitized
+            rule.localPortManuallyEdited = !sanitized.isEmpty && (sanitized != rule.remotePortText)
         }
     }
 
@@ -1171,6 +1509,9 @@ struct ProjectFormView: View {
             draft.remotePortText = ""
             draft.hasExistingSavedSecret = false
             draft.sshTestResult = nil
+            if draft.framework == .portOnly {
+                inferPortOnlyNameIfNeeded(&draft)
+            }
         }
     }
 
@@ -1186,11 +1527,19 @@ struct ProjectFormView: View {
         guard !raw.isEmpty else { return }
 
         let parsed = SSHInputParser.parseConnectionInput(raw)
+        let extractedForwards = SSHInputParser.parsePortForwardSpecs(raw)
         let hostChanged = !parsed.host.isEmpty && parsed.host != raw
         let usernameExtracted = parsed.username != nil
         let portExtracted = parsed.port != nil
 
-        guard hostChanged || usernameExtracted || portExtracted else { return }
+        if !hostChanged && !usernameExtracted && !portExtracted && extractedForwards.isEmpty {
+            updateDraft { mutable in
+                if mutable.framework == .portOnly {
+                    inferPortOnlyNameIfNeeded(&mutable)
+                }
+            }
+            return
+        }
 
         updateDraft { mutable in
             if !parsed.host.isEmpty {
@@ -1202,6 +1551,37 @@ struct ProjectFormView: View {
             if let port = parsed.port {
                 mutable.remotePortText = String(port)
             }
+            for spec in extractedForwards {
+                if !mutable.portForwards.contains(where: { $0.parsedLocalPort == spec.localPort }) {
+                    // Replace a single empty placeholder row if present
+                    if let emptyIdx = mutable.portForwards.firstIndex(where: {
+                        $0.remotePortText.isEmpty && $0.localPortText.isEmpty
+                    }) {
+                        mutable.portForwards[emptyIdx] = PortForwardRuleDraft(
+                            remoteHost: spec.remoteHost ?? "127.0.0.1",
+                            remotePortText: String(spec.remotePort),
+                            localPortText: String(spec.localPort),
+                            localPortManuallyEdited: spec.localPort != spec.remotePort,
+                            allowsLANAccess: spec.allowLAN ?? false,
+                            isAdvancedExpanded: spec.remoteHost != nil || spec.allowLAN == true
+                        )
+                    } else {
+                        mutable.portForwards.append(
+                            PortForwardRuleDraft(
+                                remoteHost: spec.remoteHost ?? "127.0.0.1",
+                                remotePortText: String(spec.remotePort),
+                                localPortText: String(spec.localPort),
+                                localPortManuallyEdited: spec.localPort != spec.remotePort,
+                                allowsLANAccess: spec.allowLAN ?? false,
+                                isAdvancedExpanded: spec.remoteHost != nil || spec.allowLAN == true
+                            )
+                        )
+                    }
+                }
+            }
+            if mutable.framework == .portOnly {
+                inferPortOnlyNameIfNeeded(&mutable)
+            }
             mutable.sshTestResult = nil
         }
 
@@ -1211,7 +1591,7 @@ struct ProjectFormView: View {
                 summary = "\(user)@\(summary)"
             }
             if let port = parsed.port {
-                summary = "\(summary):\(port)"
+                summary = "\(summary):\(String(port))"
             }
             store.showToast("已自动识别连接信息：\(summary)")
         }
@@ -1224,7 +1604,9 @@ struct ProjectFormView: View {
         let port = SSHInputParser.parsePort(draft.remotePortText)
         let trimmedIdentity = draft.identityFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
         let identityPath = (draft.authMode == .privateKey && !trimmedIdentity.isEmpty) ? trimmedIdentity : nil
-        let distPath = draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let distPath = draft.framework.requiresFileSync
+            ? draft.remoteDistPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
 
         return RemoteConfig(
             host: host,
@@ -1386,22 +1768,253 @@ struct ProjectFormView: View {
             }
         }
 
+        let portForwards = draft.portForwards.compactMap { $0.toRule() }
+        let localPreview = draft.framework.requiresFileSync
+            ? draft.localPreviewPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+
         let project = SyncProject(
             id: draft.projectID,
             name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
             framework: draft.framework,
             remote: remote,
-            local: LocalConfig(
-                previewPath: draft.localPreviewPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            ),
+            local: LocalConfig(previewPath: localPreview),
             syncOptions: SyncOptions(
                 mode: .oneWayReplica,
                 ignore: ignores,
                 autoOpenDevTools: draft.autoOpenDevTools
             ),
+            portForwards: portForwards,
             createdAt: draft.createdAt,
             updatedAt: Date()
         )
         store.saveProject(project, secretUpdate: secretUpdate, startImmediately: startImmediately)
+    }
+}
+
+private struct PortForwardRuleEditorRow: View {
+    let rule: PortForwardRuleDraft
+    let lanIP: String?
+    let isDuplicateInDraft: Bool
+    let conflictingProjectName: String?
+    let onUpdateLabel: (String) -> Void
+    let onUpdateRemotePort: (String) -> Void
+    let onUpdateLocalPort: (String) -> Void
+    let onUpdateRemoteHost: (String) -> Void
+    let onToggleEnabled: (Bool) -> Void
+    let onToggleLAN: (Bool) -> Void
+    let onToggleAutoOpenBrowser: (Bool) -> Void
+    let onToggleAdvanced: () -> Void
+    let onDelete: () -> Void
+
+    private var hasNonDefaultAdvanced: Bool {
+        let trimmedHost = rule.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customHost = !trimmedHost.isEmpty && trimmedHost != "127.0.0.1" && trimmedHost.lowercased() != "localhost"
+        return customHost || rule.allowsLANAccess || rule.autoOpenInBrowser
+    }
+
+    private var validationWarning: String? {
+        if rule.hasInvalidRemotePort || rule.hasInvalidLocalPort {
+            return "端口号需为 1–65535 之间的整数"
+        }
+        if isDuplicateInDraft, let lp = rule.parsedLocalPort {
+            return "当前项目中存在重复的本地端口 \(String(lp))，请修改其中一个本地端口"
+        }
+        if let conflictProject = conflictingProjectName, let lp = rule.parsedLocalPort {
+            return "注意：项目「\(conflictProject)」也配置了本地端口 \(String(lp))，同时运行将产生冲突"
+        }
+        return nil
+    }
+
+    private var isBlockingError: Bool {
+        rule.hasInvalidRemotePort || rule.hasInvalidLocalPort || isDuplicateInDraft
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                Toggle("", isOn: Binding(
+                    get: { rule.enabled },
+                    set: { onToggleEnabled($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .fixedSize()
+                .layoutPriority(2)
+                .help(rule.enabled ? "已启用此端口映射" : "已停用此端口映射")
+
+                TextField("备注（API）", text: Binding(
+                    get: { rule.label },
+                    set: { onUpdateLabel($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5))
+                .frame(minWidth: 64, idealWidth: 82, maxWidth: 84)
+                .layoutPriority(2)
+
+                HStack(spacing: 4) {
+                    Text("远程")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    TextField("8080", text: Binding(
+                        get: { rule.remotePortText },
+                        set: { onUpdateRemotePort($0) }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 58)
+                }
+                .fixedSize()
+                .layoutPriority(2)
+
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+                    .layoutPriority(2)
+
+                HStack(spacing: 4) {
+                    Text("localhost:")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    TextField("8080", text: Binding(
+                        get: { rule.localPortText },
+                        set: { onUpdateLocalPort($0) }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 58)
+                }
+                .fixedSize()
+                .layoutPriority(2)
+
+                if let built = rule.toRule() {
+                    ViewThatFits(in: .horizontal) {
+                        Text(built.localAccessString)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(rule.enabled ? Color.accentColor : .secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                (rule.enabled ? Color.accentColor : Color.secondary).opacity(0.1),
+                                in: Capsule()
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        EmptyView()
+                    }
+                    .layoutPriority(1)
+                }
+
+                Spacer(minLength: 0)
+
+                HoverIconButton(
+                    systemName: "slider.horizontal.3",
+                    help: "高级转发选项（局域网访问 / 远端目标 IP / 自动打开浏览器）",
+                    tint: (rule.isAdvancedExpanded || hasNonDefaultAdvanced) ? .accentColor : .secondary,
+                    size: 11,
+                    frameSize: 24,
+                    action: onToggleAdvanced
+                )
+                .fixedSize()
+                .layoutPriority(2)
+
+                HoverIconButton(
+                    systemName: "trash",
+                    help: "移除此端口规则",
+                    tint: .red.opacity(0.8),
+                    size: 11,
+                    frameSize: 24,
+                    action: onDelete
+                )
+                .fixedSize()
+                .layoutPriority(2)
+            }
+
+            if rule.isAdvancedExpanded {
+                Divider()
+                    .opacity(0.55)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Text("远端目标地址")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 82, alignment: .leading)
+
+                        TextField("127.0.0.1（默认本机，也可填容器内网 IP）", text: Binding(
+                            get: { rule.remoteHost },
+                            set: { onUpdateRemoteHost($0) }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .frame(maxWidth: 240)
+
+                        Text("默认转发服务器自身的 127.0.0.1")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+
+                        Spacer()
+                    }
+
+                    HStack(spacing: 18) {
+                        Toggle(isOn: Binding(
+                            get: { rule.allowsLANAccess },
+                            set: { onToggleLAN($0) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("允许局域网访问（绑定 0.0.0.0，支持手机真机联调）")
+                                    .font(.system(size: 11.5))
+                                if rule.allowsLANAccess, let lanIP, let lp = rule.parsedLocalPort {
+                                    Text("同一 Wi-Fi 下手机可访问：http://\(lanIP):\(String(lp))")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.teal)
+                                }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+
+                        Spacer()
+
+                        Toggle("启动打通后自动打开浏览器", isOn: Binding(
+                            get: { rule.autoOpenInBrowser },
+                            set: { onToggleAutoOpenBrowser($0) }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11.5))
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if let warning = validationWarning {
+                HStack(spacing: 5) {
+                    Image(systemName: isBlockingError ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(isBlockingError ? .red : .orange)
+                    Text(warning)
+                        .font(.system(size: 11))
+                        .foregroundStyle(isBlockingError ? .red : .orange)
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
+                .fill(MiniBeamTheme.surfaceFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: MiniBeamTheme.innerCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            isBlockingError ? Color.red.opacity(0.35) : MiniBeamTheme.subtleBorder,
+                            lineWidth: 1
+                        )
+                )
+        )
     }
 }

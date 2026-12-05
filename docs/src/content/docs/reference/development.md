@@ -44,8 +44,8 @@ open dist/MiniBeam.app
 仓库已配置自动化发布工作流 `.github/workflows/release.yml`。推送语义化版本标签即可在 GitHub Actions (`macos-15`) 上自动运行测试、打包 `.dmg` / `.zip` / `SHA256SUMS.txt` 并发布至 GitHub Releases：
 
 ```bash
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 ## 本地预览官网与说明书文档

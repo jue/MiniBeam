@@ -24,13 +24,26 @@ struct DashboardView: View {
                             ProjectCardView(
                                 project: project,
                                 runtime: store.runtimeState(for: project.id),
+                                lanIP: store.primaryLANIPv4,
                                 onToggle: { store.toggleProject(project) },
                                 onOpenWeChat: { store.openInWeChat(project) },
                                 onFlush: { store.flushProject(project) },
                                 onOpenFolder: { store.openLocalFolder(project) },
                                 onConfigureInWorkspace: { store.openProjectInWorkspace(project.id) },
                                 onRetry: { store.startProject(project) },
-                                onDiagnoseInWorkspace: { store.openProjectInWorkspace(project.id) }
+                                onDiagnoseInWorkspace: { store.openProjectInWorkspace(project.id) },
+                                onOpenTunnel: { rule in store.openTunnel(rule) },
+                                onOpenTunnelBrowser: { rule in store.openTunnelInBrowser(rule) },
+                                onCopyTunnelLocal: { rule, includeScheme in
+                                    store.copyTunnelLocalAddress(rule, includeScheme: includeScheme)
+                                },
+                                onCopyTunnelLAN: { rule in store.copyTunnelLANAddress(rule) },
+                                onToggleTunnel: { rule in
+                                    store.toggleTunnelRule(projectID: project.id, ruleID: rule.id)
+                                },
+                                onRetryTunnel: { rule in
+                                    store.retryTunnelRule(project: project, ruleID: rule.id)
+                                }
                             )
                         }
                     }
@@ -117,10 +130,7 @@ struct DashboardView: View {
     }
 
     private var headerSubtitle: String {
-        if store.activeProjectCount > 0 {
-            return "\(store.globalStatus.displayTitle) · \(store.activeProjectCount) 个运行中"
-        }
-        return store.globalStatus.displayTitle
+        store.operationalStatusSummary
     }
 
     // MARK: - Empty State
